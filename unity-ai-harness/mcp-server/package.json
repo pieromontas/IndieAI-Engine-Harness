@@ -1,0 +1,31 @@
+{
+  "name": "unity-ai-harness-mcp",
+  "version": "0.1.0",
+  "description": "MCP server bridging Cursor/Antigravity to the Unity AI Harness Editor bridge",
+  "type": "module",
+  "bin": {
+    "unity-ai-harness-mcp": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsc --watch",
+    "smoke": "npm run build && node dist/smoke.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "sharp": "^0.34.2",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "typescript": "^5.8.3"
+  },
+  "files": [
+    "dist"
+  ]
+}

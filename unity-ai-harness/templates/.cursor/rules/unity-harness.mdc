@@ -1,0 +1,39 @@
+---
+description: Unity AI Harness loop — capture, edit, refresh, re-run, never trust compile alone
+globs:
+  - "**/*.cs"
+  - "**/Assets/**"
+alwaysApply: false
+---
+
+# Unity AI Harness
+
+When this Unity project has the IndieAI Harness package and MCP server connected, use the visual loop.
+
+## Loop discipline
+
+1. Call `unity_status` before assuming the Editor is reachable.
+2. Prefer `unity_run_scenario` with a seeded scenario over ad-hoc play.
+3. After any C# / ScriptableObject / JSON edit: `unity_refresh`, then re-run the **same** scenario + seed.
+4. A green compile is **not** visual proof. Accept a fix only when:
+   - error-severity heuristic violations are gone, and
+   - `unity_compare_baseline` passes (or images clearly show the issue resolved).
+5. Edit **C#, ScriptableObjects, and JSON only**. Do not hand-edit scene/prefab YAML GUIDs; use editor-side code for structural scene changes.
+
+## Tools
+
+| Tool | Use |
+| --- | --- |
+| `unity_status` | Connection, play mode, compiling, scene |
+| `unity_capture` | One-shot screenshot + probe dump |
+| `unity_run_scenario` | Deterministic seeded playbook |
+| `unity_list_scenarios` | Discover scenarios |
+| `unity_scene_dump` | Hierarchy / probes without pixels |
+| `unity_console` | Warnings / errors |
+| `unity_input` | Scripted input while playing |
+| `unity_refresh` | AssetDatabase.Refresh + compile wait |
+| `unity_compare_baseline` | SSIM / pHash accept-reject |
+
+## Setup reminder
+
+Project Settings → Editor → Enter Play Mode Options → **disable Reload Domain** (and ideally Reload Scene) so scenario runs stay fast and deferred callbacks survive Play mode entry.

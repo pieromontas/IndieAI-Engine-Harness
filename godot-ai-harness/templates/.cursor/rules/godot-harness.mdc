@@ -1,0 +1,29 @@
+---
+description: Use Godot AI Harness MCP tools to capture Play/editor view, run seeded scenarios, and verify fixes.
+globs:
+alwaysApply: true
+---
+
+# Godot AI Harness
+
+Port **8789**. Tools are prefixed `godot_*`.
+
+## Loop
+
+1. `godot_status` — confirm Editor listening
+2. `godot_run_scenario` (or `godot_capture`) — reproduce with seed
+3. Edit `.gd` / `.tscn` / JSON only (prefer text scenes)
+4. `godot_refresh` → re-run **same** scenario + seed
+5. `godot_compare_baseline` before declaring fixed
+
+Green script parse ≠ visual proof.
+
+## Probes
+
+Add nodes to group `HarnessProbe` (or attach `harness_probe.gd`).
+
+## Artifacts
+
+- `AIHarness/scenarios/*.json`
+- `AIHarness/runs/<runId>/`
+- `AIHarness/baselines/`

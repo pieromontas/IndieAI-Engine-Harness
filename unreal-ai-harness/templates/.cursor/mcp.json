@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "unreal-harness": {
+      "command": "node",
+      "args": [
+        "unreal-ai-harness/mcp-server/dist/index.js"
+      ],
+      "env": {
+        "UNREAL_HARNESS_PORT": "8788",
+        "UNREAL_HARNESS_HOST": "127.0.0.1"
+      }
+    }
+  }
+}

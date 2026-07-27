@@ -1,0 +1,43 @@
+{
+  "mcpServers": {
+    "unity-harness": {
+      "command": "node",
+      "args": [
+        "unity-ai-harness/mcp-server/dist/index.js"
+      ],
+      "env": {
+        "UNITY_HARNESS_PORT": "8787",
+        "UNITY_HARNESS_HOST": "127.0.0.1"
+      }
+    },
+    "unreal-harness": {
+      "command": "node",
+      "args": [
+        "unreal-ai-harness/mcp-server/dist/index.js"
+      ],
+      "env": {
+        "UNREAL_HARNESS_PORT": "8788",
+        "UNREAL_HARNESS_HOST": "127.0.0.1"
+      }
+    },
+    "godot-harness": {
+      "command": "node",
+      "args": [
+        "godot-ai-harness/mcp-server/dist/index.js"
+      ],
+      "env": {
+        "GODOT_HARNESS_PORT": "8789",
+        "GODOT_HARNESS_HOST": "127.0.0.1"
+      }
+    },
+    "godot-assets": {
+      "command": "node",
+      "args": [
+        "godot-ai-harness/assets-mcp/dist/index.js"
+      ],
+      "env": {
+        "GODOT_PROJECT_ROOT": "C:/path/to/YourGodotProject"
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "id": "smoke",
+  "displayName": "Smoke Capture",
+  "scene": "",
+  "defaultSeed": 42,
+  "beats": [
+    { "type": "wait", "duration": 0.5, "label": "settle" },
+    { "type": "capture", "label": "capture" }
+  ]
+}

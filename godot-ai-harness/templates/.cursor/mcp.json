@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "godot-harness": {
+      "command": "node",
+      "args": [
+        "godot-ai-harness/mcp-server/dist/index.js"
+      ],
+      "env": {
+        "GODOT_HARNESS_PORT": "8789",
+        "GODOT_HARNESS_HOST": "127.0.0.1"
+      }
+    }
+  }
+}

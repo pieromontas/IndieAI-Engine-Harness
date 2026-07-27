@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "unity-harness": {
+      "command": "node",
+      "args": [
+        "unity-ai-harness/mcp-server/dist/index.js"
+      ],
+      "env": {
+        "UNITY_HARNESS_PORT": "8787"
+      }
+    }
+  }
+}

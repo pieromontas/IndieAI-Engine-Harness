@@ -1,0 +1,47 @@
+{
+  "name": "kiyo-stylized-jrpg-kit",
+  "description": "Locked CC0 kit — search local folders only; do not browse itch unless a role is missing.",
+  "roles": {
+    "player": {
+      "pack": "KayKit Adventurers",
+      "url": "https://kaylousberg.itch.io/kaykit-adventurers",
+      "license": "CC0",
+      "localDirs": ["assets/kaykit/adventurers"],
+      "notes": "Pick ONE melee hero GLB/GLTF. Target height ~1.85m."
+    },
+    "player_anims": {
+      "pack": "KayKit Character Animations",
+      "url": "https://kaylousberg.itch.io/kaykit-character-animations",
+      "license": "CC0",
+      "localDirs": ["assets/kaykit/animations"],
+      "notes": "Idle Walk Run Jump Attack Death. Prefer in-place (no root motion)."
+    },
+    "map": {
+      "pack": "KayKit Dungeon Pack",
+      "url": "https://kaylousberg.itch.io/kaykit-dungeon-pack",
+      "license": "CC0",
+      "localDirs": ["assets/kaykit/dungeon"],
+      "notes": "Modular floors/walls/props for combat arena."
+    },
+    "monsters": {
+      "pack": "Quaternius LowPoly Animated Monsters",
+      "url": "https://quaternius.itch.io/lowpoly-animated-monsters",
+      "license": "CC0",
+      "localDirs": ["assets/quaternius/monsters"],
+      "notes": "2–3 enemies with Walk/Attack/Death."
+    }
+  },
+  "tuneDefaults": {
+    "playerHeightM": 1.85,
+    "monsterScaleVsHero": [0.8, 1.2],
+    "captureAfterPlace": true,
+    "oneParamPerTuneStep": true
+  },
+  "requiredRelativeDirs": [
+    "assets/kaykit/adventurers",
+    "assets/kaykit/animations",
+    "assets/kaykit/dungeon",
+    "assets/quaternius/monsters",
+    "AIHarness/scenarios"
+  ]
+}

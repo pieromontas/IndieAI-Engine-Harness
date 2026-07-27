@@ -1,0 +1,41 @@
+---
+description: Unreal AI Harness loop — capture, edit, refresh, re-run, never trust compile alone
+globs:
+  - "**/*.cpp"
+  - "**/*.h"
+  - "**/*.py"
+  - "**/Content/**"
+alwaysApply: false
+---
+
+# Unreal AI Harness
+
+When this Unreal project has the AIHarness plugin and MCP server connected (port **8788**), use the visual loop.
+
+## Loop discipline
+
+1. Call `unreal_status` before assuming the Editor is reachable.
+2. Prefer `unreal_run_scenario` with a seeded JSON scenario over ad-hoc play.
+3. After any C++ / Python / JSON edit: `unreal_refresh` (use `liveCoding: true` after C++), then re-run the **same** scenario + seed.
+4. A green compile is **not** visual proof. Accept a fix only when error-severity violations are gone and images/baselines look correct.
+5. Edit **C++, Python, DataAssets (via editor APIs), and JSON only**. Do not hand-edit binary `.uasset` / `.umap` files.
+
+## Tools
+
+| Tool | Use |
+| --- | --- |
+| `unreal_status` | Connection, PIE, engine version, level |
+| `unreal_capture` | One-shot screenshot + probe dump |
+| `unreal_run_scenario` | Deterministic-ish JSON playbook |
+| `unreal_list_scenarios` | Discover `AIHarness/scenarios/*.json` |
+| `unreal_scene_dump` | Actors / probes without pixels |
+| `unreal_log` | Saved/Logs tail |
+| `unreal_console` | Execute console / cheat / `ce` commands |
+| `unreal_refresh` | Reload Python (+ optional Live Coding) |
+| `unreal_compare_baseline` | SSIM / pHash accept-reject |
+
+## Conventions
+
+- Tag important actors with **`HarnessProbe`**
+- Scenarios live in `<Project>/AIHarness/scenarios/*.json`
+- Input beats use console commands (`ce MyEvent`, cheat methods)

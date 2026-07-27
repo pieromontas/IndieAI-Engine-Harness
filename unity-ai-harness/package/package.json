@@ -1,0 +1,17 @@
+{
+  "name": "com.indieai.harness",
+  "version": "0.1.0",
+  "displayName": "Unity AI Harness",
+  "description": "Live Editor bridge for AI agents: screenshots, scene state, console, scenarios, and scripted input over TCP.",
+  "unity": "2021.3",
+  "author": {
+    "name": "IndieAI"
+  },
+  "keywords": [
+    "ai",
+    "mcp",
+    "harness",
+    "testing",
+    "automation"
+  ]
+}

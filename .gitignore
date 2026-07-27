@@ -1,0 +1,23 @@
+# Node / MCP builds
+**/node_modules/
+**/dist/
+**/.fake-aiharness/
+
+# Godot / editor
+**/.godot/
+**/*.import
+**/*.uid
+
+# Unity / Unreal user files
+**/*.user
+**/.vs/
+**/Binaries/
+**/Intermediate/
+**/Saved/Logs/
+
+# OS
+**/.DS_Store
+Thumbs.db
+
+# Harness run output (when testing inside this repo)
+**/AIHarness/runs/
