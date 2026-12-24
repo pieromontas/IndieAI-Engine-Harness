@@ -4,6 +4,8 @@ class_name HarnessHandlers
 
 ## Main-thread method dispatch. Returning null means deferred completion via callback.
 
+const GameLogScript = preload("res://addons/indieai_harness/game_log.gd")
+
 
 static func _ok(req_id: String, result: Variant) -> Dictionary:
 	return {
@@ -48,15 +50,15 @@ static func dispatch(
 		"console", "log", "console_log":
 			var sev := str(params.get("severity", "Warning"))
 			var since := float(params.get("since", 0))
-			return _ok(req_id, {"entries": console.snapshot(sev, since) if console else []})
+			return _ok(req_id, {"entries": log_entries(console, sev, since)})
 		"refresh":
 			return _ok(req_id, refresh(plugin, console))
 		"scene_dump":
-			return _ok(req_id, scene_dump(plugin))
+			return _ok(req_id, await scene_dump(plugin))
 		"list_scenarios":
 			return _ok(req_id, list_scenarios())
 		"input":
-			return _ok(req_id, queue_input(plugin, params))
+			return _ok(req_id, await queue_input(plugin, params))
 		"compare_baseline":
 			return _ok(req_id, compare_baseline(params))
 		"capture", "run_scenario":
@@ -75,8 +77,38 @@ static func dispatch(
 			return _ok(req_id, HarnessAssets.place_asset(plugin, params))
 		"set_node_props":
 			return _ok(req_id, HarnessAssets.set_node_props(plugin, params))
+		"measure":
+			return _ok(req_id, await measure(plugin, params))
+		"look_at":
+			return _ok(req_id, await look_at(plugin, params))
+		"set_pose":
+			return _ok(req_id, await set_pose(plugin, params))
+		"memory_get":
+			return _ok(req_id, memory_get(params))
+		"memory_set":
+			return _ok(req_id, memory_set(params))
+		"anim_dump":
+			if plugin and plugin.get_editor_interface().is_playing_scene():
+				var proxied_dump : Dictionary = await _proxy_runtime("anim_dump", params)
+				if proxied_dump.get("ok", false):
+					return _ok(req_id, proxied_dump.get("result", {}))
+			return _ok(req_id, HarnessAnim.dump(plugin, params))
+		"anim_play":
+			if plugin and plugin.get_editor_interface().is_playing_scene():
+				var proxied_play : Dictionary = await _proxy_runtime("anim_play", params)
+				if proxied_play.get("ok", false):
+					return _ok(req_id, proxied_play.get("result", {}))
+			return _ok(req_id, HarnessAnim.play(plugin, params))
 		_:
 			return _err(req_id, "Unknown method '%s'" % method)
+
+
+## Editor and game log entries, oldest first.
+static func log_entries(console: HarnessConsoleBuffer, severity: String, since: float) -> Array:
+	var entries: Array = console.snapshot(severity, since) if console else []
+	entries.append_array(GameLogScript.read(severity, since))
+	entries.sort_custom(func(a, b): return float(a.get("timestamp", 0)) < float(b.get("timestamp", 0)))
+	return entries
 
 
 static func status(bridge: Node, plugin: EditorPlugin) -> Dictionary:
@@ -110,12 +142,13 @@ static func status(bridge: Node, plugin: EditorPlugin) -> Dictionary:
 
 static func refresh(plugin: EditorPlugin, console: HarnessConsoleBuffer) -> Dictionary:
 	var errors: Array = []
+	var started := Time.get_unix_time_from_system()
 	if plugin:
 		var fs := plugin.get_editor_interface().get_resource_filesystem()
 		if fs:
 			fs.scan()
 	if console:
-		for e in console.snapshot("Error", 0):
+		for e in console.snapshot("Error", started):
 			errors.append(str(e.get("message", "")))
 	return {
 		"compiled": true,
@@ -123,10 +156,15 @@ static func refresh(plugin: EditorPlugin, console: HarnessConsoleBuffer) -> Dict
 		"errors": errors,
 		"reloaded": ["filesystem_scan"],
 		"waitSeconds": 0.2,
+		"note": "The scan continues in the background; script errors show up in the console.",
 	}
 
 
 static func scene_dump(plugin: EditorPlugin) -> Dictionary:
+	if plugin and plugin.get_editor_interface().is_playing_scene():
+		var proxied : Dictionary = await _proxy_runtime("scene_dump", {})
+		if proxied.get("ok", false):
+			return proxied.get("result", {})
 	var root: Node = null
 	var scene_name := ""
 	if plugin:
@@ -145,6 +183,35 @@ static func scene_dump(plugin: EditorPlugin) -> Dictionary:
 		"actors": actors,
 		"rootNames": roots,
 	}
+
+
+static func measure(plugin: EditorPlugin, params: Dictionary) -> Dictionary:
+	var node_path := str(params.get("node", params.get("path", "")))
+	if plugin and plugin.get_editor_interface().is_playing_scene():
+		var proxied : Dictionary = await _proxy_runtime("measure", params)
+		if proxied.get("ok", false):
+			return proxied.get("result", {})
+	var root: Node = plugin.get_editor_interface().get_edited_scene_root() if plugin else null
+	var camera = HarnessProbes.find_camera(root)
+	return HarnessProbes.measure_node(root, node_path, camera)
+
+
+static func look_at(plugin: EditorPlugin, params: Dictionary) -> Dictionary:
+	if plugin and plugin.get_editor_interface().is_playing_scene():
+		var proxied : Dictionary = await _proxy_runtime("look_at", params)
+		if proxied.get("ok", false):
+			return proxied.get("result", {})
+	var root: Node = plugin.get_editor_interface().get_edited_scene_root() if plugin else null
+	return HarnessProbes.look_at_target(root, params)
+
+
+static func set_pose(plugin: EditorPlugin, params: Dictionary) -> Dictionary:
+	if plugin and plugin.get_editor_interface().is_playing_scene():
+		var proxied : Dictionary = await _proxy_runtime("set_pose", params)
+		if proxied.get("ok", false):
+			return proxied.get("result", {})
+	var root: Node = plugin.get_editor_interface().get_edited_scene_root() if plugin else null
+	return HarnessProbes.set_pose(root, params)
 
 
 static func list_scenarios() -> Dictionary:
@@ -176,10 +243,14 @@ static func queue_input(plugin: EditorPlugin, params: Dictionary) -> Dictionary:
 	var value := float(params.get("value", 1.0))
 	# Prefer runtime autoload when playing
 	if plugin and plugin.get_editor_interface().is_playing_scene():
-		var proxied := _proxy_runtime("input", {"action": action, "duration": duration, "value": value})
+		var forwarded := {"action": action, "duration": duration, "value": value}
+		if params.has("pressed"):
+			forwarded["pressed"] = bool(params.get("pressed"))
+		var proxied : Dictionary = await _proxy_runtime("input", forwarded)
 		if proxied.get("ok", false):
 			return proxied.get("result", {"queued": true, "action": action, "duration": duration})
-	return {"queued": true, "action": action, "duration": duration, "note": "no_runtime_listener"}
+		return {"queued": false, "action": action, "error": str(proxied.get("error", "input_failed"))}
+	return {"queued": false, "action": action, "error": "not_playing"}
 
 
 static func compare_baseline(params: Dictionary) -> Dictionary:
@@ -202,6 +273,24 @@ static func compare_baseline(params: Dictionary) -> Dictionary:
 	}
 
 
+static func memory_get(params: Dictionary) -> Dictionary:
+	var section := str(params.get("section", ""))
+	if section == "":
+		return HarnessMemory.get_summary()
+	return HarnessMemory.get_section(section)
+
+
+static func memory_set(params: Dictionary) -> Dictionary:
+	var patch = params.get("patch", params.get("data", {}))
+	if typeof(patch) != TYPE_DICTIONARY:
+		return {"ok": false, "error": "patch must be an object"}
+	# Allow top-level lesson shorthand
+	if params.has("lesson") and typeof(params.get("lesson")) == TYPE_DICTIONARY:
+		var L: Dictionary = params.get("lesson")
+		HarnessMemory.record_lesson(str(L.get("code", "note")), str(L.get("message", "")))
+	return HarnessMemory.merge(patch as Dictionary)
+
+
 static func _do_capture(
 	params: Dictionary,
 	bridge: Node,
@@ -218,7 +307,7 @@ static func _do_capture(
 
 	# Prefer runtime proxy while playing
 	if plugin and plugin.get_editor_interface().is_playing_scene():
-		var proxied := _proxy_runtime("capture", {
+		var proxied : Dictionary = await _proxy_runtime("capture", {
 			"runId": run_id,
 			"imagePath": image_path,
 			"width": int(params.get("width", 1280)),
@@ -283,7 +372,8 @@ static func _load_json(path: String) -> Dictionary:
 	return parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 
 
-## Sync TCP proxy to runtime autoload on 8790 (game process).
+## TCP request to the runtime autoload on 8790 (game process). Yields while it waits: an
+## embedded game cannot answer while the editor's main thread is blocked.
 static func _proxy_runtime(method: String, params: Dictionary, timeout_sec: float = 10.0) -> Dictionary:
 	var peer := StreamPeerTCP.new()
 	var err := peer.connect_to_host("127.0.0.1", HarnessPaths.RUNTIME_PORT)
@@ -291,8 +381,8 @@ static func _proxy_runtime(method: String, params: Dictionary, timeout_sec: floa
 		return {"ok": false, "error": "runtime_connect_failed"}
 	var start := Time.get_ticks_msec()
 	while peer.get_status() == StreamPeerTCP.STATUS_CONNECTING:
+		await _next_frame()
 		peer.poll()
-		OS.delay_msec(10)
 		if Time.get_ticks_msec() - start > 2000:
 			return {"ok": false, "error": "runtime_connect_timeout"}
 	if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
@@ -332,6 +422,14 @@ static func _proxy_runtime(method: String, params: Dictionary, timeout_sec: floa
 						return {"ok": false, "error": str(resp.get("error", "runtime_error"))}
 					var result = JSON.parse_string(str(resp.get("resultJson", "{}")))
 					return {"ok": true, "result": result if typeof(result) == TYPE_DICTIONARY else {}}
-		OS.delay_msec(10)
+		await _next_frame()
 	peer.disconnect_from_host()
 	return {"ok": false, "error": "runtime_timeout"}
+
+
+## Every wait must hand control back to the editor: an embedded game window (the default
+## since Godot 4.4) cannot start or draw while the editor's main thread is blocked.
+## Do not use RenderingServer.frame_post_draw for this: it never fires while the editor
+## window is minimized or covered. process_frame does.
+static func _next_frame() -> void:
+	await (Engine.get_main_loop() as SceneTree).process_frame

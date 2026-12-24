@@ -11,19 +11,26 @@ Port **8789**. Tools are prefixed `godot_*`.
 ## Loop
 
 1. `godot_status` — confirm Editor listening
-2. `godot_run_scenario` (or `godot_capture`) — reproduce with seed
-3. Edit `.gd` / `.tscn` / JSON only (prefer text scenes)
-4. `godot_refresh` → re-run **same** scenario + seed
-5. `godot_compare_baseline` before declaring fixed
+2. `godot_memory_get` — floorY, clipMap, hot lessons
+3. `godot_run_scenario` (or `godot_capture` / `godot_anim_dump`) — reproduce with seed
+4. Edit `.gd` / `.tscn` / JSON / `AIHarness/project.json` only (prefer text scenes)
+5. `godot_refresh` → re-run **same** scenario + seed
+6. `godot_compare_baseline` before declaring fixed
 
 Green script parse ≠ visual proof.
 
+## Placement / animation
+
+- Place with XZ only (`snapToGround`); check `aabb.minY` / floating|buried.
+- Anim: `godot_anim_dump` → `godot_anim_play` → assert; persist `clipMap` in memory.
+
 ## Probes
 
-Add nodes to group `HarnessProbe` (or attach `harness_probe.gd`).
+Add nodes to group `HarnessProbe` (or attach `harness_probe.gd`). Placed assets auto-probe by default.
 
 ## Artifacts
 
 - `AIHarness/scenarios/*.json`
 - `AIHarness/runs/<runId>/`
 - `AIHarness/baselines/`
+- `AIHarness/project.json`

@@ -19,6 +19,10 @@ var _listening := false
 var _last_run_id := ""
 var _last_error := ""
 var _deferred_busy := false
+var _deferred_start_ms := 0
+var _deferred_peer: StreamPeerTCP = null
+var _deferred_request: Dictionary = {}
+const DEFERRED_TIMEOUT_MS := 300_000 # hard cap: hung scenario/capture must not wedge the whole bridge
 
 
 func setup(p: EditorPlugin, cons: RefCounted, listen_port: int = 8789) -> void:
@@ -84,6 +88,15 @@ func stop() -> void:
 func _process(_delta: float) -> void:
 	if not _listening:
 		return
+	# Watchdog: if a deferred call (scenario/capture) has been running past the
+	# hard cap, release the bridge so status/console/scene_dump keep working.
+	# The stale coroutine is abandoned (its result is dropped on the floor).
+	if _deferred_busy and _deferred_start_ms > 0 and Time.get_ticks_msec() - _deferred_start_ms > DEFERRED_TIMEOUT_MS:
+		print("[AIHarness] Deferred '%s' exceeded %dms - releasing bridge watchdog" % [str(_deferred_request.get("method", "")), DEFERRED_TIMEOUT_MS])
+		_deferred_busy = false
+		_deferred_start_ms = 0
+		_deferred_peer = null
+		_deferred_request = {}
 	_accept_new()
 	_poll_clients()
 	_drain_queue()
@@ -137,38 +150,27 @@ func _extract_frames(c: Dictionary) -> void:
 		_queue.append({"peer": c["peer"], "request": parsed})
 
 
+## One request at a time: anything that talks to the game yields until it answers.
 func _drain_queue() -> void:
-	if _deferred_busy:
-		return
-	while not _queue.is_empty():
-		if _deferred_busy:
-			return
+	while not _deferred_busy and not _queue.is_empty():
 		var item: Dictionary = _queue.pop_front()
-		var peer: StreamPeerTCP = item["peer"]
-		var request: Dictionary = item["request"]
-		var method := str(request.get("method", "")).strip_edges()
-		if method in ["capture", "run_scenario"]:
-			_deferred_busy = true
-			_run_deferred(peer, request)
-			return
-		var response = HandlersScript.dispatch(request, self, plugin, console, Callable())
-		if response == null:
-			_deferred_busy = true
-			return
-		_write_response(peer, response)
+		_deferred_busy = true
+		_run_deferred(item["peer"], item["request"])
 
 
 func _run_deferred(peer: StreamPeerTCP, request: Dictionary) -> void:
 	var req_id := str(request.get("id", ""))
 	var method := str(request.get("method", "")).strip_edges()
 	var params := HandlersScript._params(request)
-	var result: Dictionary
+	var response: Dictionary
 	if method == "capture":
-		result = await HandlersScript._do_capture(params, self, plugin, console)
+		response = HandlersScript._ok(req_id, await HandlersScript._do_capture(params, self, plugin, console))
+	elif method == "run_scenario":
+		response = HandlersScript._ok(req_id, await ScenarioScript.run(params, self, plugin, console))
 	else:
-		result = await ScenarioScript.run(params, self, plugin, console)
+		response = await HandlersScript.dispatch(request, self, plugin, console)
 	_deferred_busy = false
-	_write_response(peer, HandlersScript._ok(req_id, result))
+	_write_response(peer, response)
 
 
 func complete_deferred(peer: StreamPeerTCP, response: Dictionary) -> void:

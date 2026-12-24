@@ -1,0 +1,31 @@
+{
+	"version": 1,
+	"world": {
+		"mainScene": "res://scenes/world_3d.tscn",
+		"floorY": 0.0,
+		"snapToGround": true
+	},
+	"tuning": {
+		"playerTargetHeight": 1.85,
+		"monsterScaleRange": [0.8, 1.2]
+	},
+	"assets": {},
+	"animation": {
+		"playerNode": "Player",
+		"clipMap": {
+			"idle": "",
+			"walk": "",
+			"run": "",
+			"attack": "",
+			"dodge": "",
+			"hit": "",
+			"death": ""
+		},
+		"defaults": {
+			"walkSpeedScale": 1.0,
+			"xfade": 0.12,
+			"attackHitNormalized": 0.35
+		}
+	},
+	"lessons": []
+}

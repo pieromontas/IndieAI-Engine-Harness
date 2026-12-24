@@ -5,20 +5,43 @@ import { z } from "zod";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { GodotClient } from "./godotClient.js";
-import { analyzePixels, compareImages, loadAndDownscale } from "./image.js";
-
-type ContentBlock =
-  | { type: "text"; text: string }
-  | { type: "image"; data: string; mimeType: string };
-
-type Violation = { severity?: string; code?: string; message?: string };
+import { compareImages } from "./image.js";
+import {
+  compareImagePaths,
+  compactCapturePayload,
+  compactScenarioPayload,
+  defaultMaxImages,
+  enrichWithPixelHeuristics,
+  formatJson,
+  imagesFromPaths,
+  resolveIncludeImages,
+  resolveResponseDetail,
+  selectImagePaths,
+  shouldAttachImages,
+  trimConsole,
+  type IncludeImagesMode,
+  type ResponseDetail,
+} from "./response.js";
+import type { ContentBlock } from "./types.js";
 
 const client = new GodotClient();
 
 const server = new McpServer({
   name: "godot-ai-harness",
-  version: "0.1.0",
+  version: "0.2.0",
 });
+
+const includeImagesZ = z
+  .enum(["never", "on-failure", "final-only", "always"])
+  .optional()
+  .describe(
+    "When to embed PNGs. Default on-failure (HARNESS_INCLUDE_IMAGES env). Use always for visual polish.",
+  );
+
+const responseDetailZ = z
+  .enum(["summary", "full"])
+  .optional()
+  .describe("summary trims actors/console/beats; full report stays on disk at reportPath.");
 
 function textResult(text: string, extra: ContentBlock[] = []) {
   return { content: [{ type: "text" as const, text }, ...extra] };
@@ -32,45 +55,14 @@ function errorResult(err: unknown) {
   };
 }
 
-async function imagesFromPaths(paths: string[]): Promise<ContentBlock[]> {
-  const blocks: ContentBlock[] = [];
-  for (const p of paths.filter(Boolean).slice(0, 6)) {
-    const img = await loadAndDownscale(p);
-    if (!img) continue;
-    blocks.push({ type: "image", data: img.base64, mimeType: "image/png" });
-  }
-  return blocks;
-}
-
-async function enrichWithPixelHeuristics<
-  T extends {
-    imagePath?: string;
-    imagePaths?: string[];
-    violations?: Violation[];
-    metrics?: Record<string, unknown>;
-    finalMetrics?: Record<string, unknown> | null;
-  },
->(result: T): Promise<T> {
-  const paths = [
-    ...(result.imagePaths ?? []),
-    ...(result.imagePath ? [result.imagePath] : []),
-  ].filter(Boolean);
-
-  const allViolations = [...(result.violations ?? [])];
-  let lastMetrics: Record<string, unknown> | null = null;
-
-  for (const p of paths.slice(0, 3)) {
-    const { metrics, violations } = await analyzePixels(p);
-    lastMetrics = { ...(result.metrics ?? result.finalMetrics ?? {}), ...metrics };
-    allViolations.push(...violations);
-  }
-
-  return {
-    ...result,
-    violations: allViolations,
-    metrics: lastMetrics ?? result.metrics,
-    finalMetrics: lastMetrics ?? result.finalMetrics,
-  };
+async function attachImages(
+  paths: string[],
+  mode: IncludeImagesMode,
+  opts: { violations?: Array<{ severity?: string }>; ok?: boolean; passed?: boolean },
+): Promise<ContentBlock[]> {
+  const attach = shouldAttachImages(mode, opts);
+  const selected = selectImagePaths(paths, mode, attach, defaultMaxImages());
+  return imagesFromPaths(selected);
 }
 
 server.tool(
@@ -89,21 +81,22 @@ server.tool(
 
 server.tool(
   "godot_console",
-  "Read recent Godot harness console buffer entries, filtered by severity.",
+  "Read recent errors, warnings and prints from the editor and the running (or last run) game, filtered by severity. Entries have source editor|game. Needs Godot 4.5+.",
   {
     severity: z
       .enum(["Log", "Warning", "Error", "Fatal"])
       .optional()
       .describe("Minimum severity. Default Warning."),
     since: z.number().optional().describe("Unix timestamp (seconds)."),
+    limit: z.number().int().positive().optional().describe("Max entries. Default 20."),
   },
-  async ({ severity, since }) => {
+  async ({ severity, since, limit }) => {
     try {
       const result = await client.call("console", {
         severity: severity ?? "Warning",
         since: since ?? 0,
       });
-      return textResult(JSON.stringify(result, null, 2));
+      return textResult(JSON.stringify(trimConsole(result, limit ?? 20), null, 2));
     } catch (err) {
       return errorResult(err);
     }
@@ -131,13 +124,18 @@ server.tool(
     width: z.number().int().positive().optional(),
     height: z.number().int().positive().optional(),
     camera: z.string().optional().describe("Camera node name."),
+    includeImages: includeImagesZ,
+    responseDetail: responseDetailZ,
   },
-  async ({ width, height, camera }) => {
+  async ({ width, height, camera, includeImages, responseDetail }) => {
     try {
+      const imgMode = resolveIncludeImages(includeImages as IncludeImagesMode | undefined);
+      const detail = resolveResponseDetail(responseDetail as ResponseDetail | undefined);
+
       let result = await client.call<{
         runId: string;
         imagePath: string;
-        violations?: Violation[];
+        violations?: Array<{ severity?: string; code?: string; message?: string }>;
         metrics?: Record<string, unknown>;
         actors?: unknown;
         console?: unknown;
@@ -148,8 +146,17 @@ server.tool(
       });
 
       result = await enrichWithPixelHeuristics(result);
-      const images = await imagesFromPaths([result.imagePath]);
-      return textResult(JSON.stringify(result, null, 2), images);
+
+      const images = await attachImages([result.imagePath], imgMode, {
+        violations: result.violations ?? [],
+      });
+
+      const payload = compactCapturePayload(
+        { ...result, imagesAttached: images.length },
+        detail,
+      );
+
+      return textResult(formatJson(payload, detail), images);
     } catch (err) {
       return errorResult(err);
     }
@@ -186,7 +193,7 @@ server.tool(
 
 server.tool(
   "godot_run_scenario",
-  "Enter Play if needed, run a seeded JSON scenario, return report + images. Stops Play when finished unless keepPlaying is true.",
+  "Enter Play if needed, run a seeded JSON scenario, return report + images. Check passed/verdict/checks — ok alone is not visual proof. Script errors in the game fail the run; seedApplied must be 'startup' for a reproducible run. Stops Play when finished unless keepPlaying is true.",
   {
     scenario: z.string().describe("Scenario id (filename stem or id field)."),
     seed: z.number().int().optional(),
@@ -194,9 +201,14 @@ server.tool(
       .boolean()
       .optional()
       .describe("If true, leave Play running after the scenario. Default false (auto-stop)."),
+    includeImages: includeImagesZ,
+    responseDetail: responseDetailZ,
   },
-  async ({ scenario, seed, keepPlaying }) => {
+  async ({ scenario, seed, keepPlaying, includeImages, responseDetail }) => {
     try {
+      const imgMode = resolveIncludeImages(includeImages as IncludeImagesMode | undefined);
+      const detail = resolveResponseDetail(responseDetail as ResponseDetail | undefined);
+
       const params: Record<string, unknown> = { scenario };
       if (seed !== undefined) params.seed = seed;
       if (keepPlaying !== undefined) params.keepPlaying = keepPlaying;
@@ -204,9 +216,13 @@ server.tool(
       let result = await client.call<{
         runId: string;
         ok: boolean;
+        ran?: boolean;
+        passed?: boolean;
+        verdict?: string;
+        checks?: unknown;
         error?: string;
         imagePaths?: string[];
-        violations?: Violation[];
+        violations?: Array<{ severity?: string }>;
         reportPath?: string;
         finalMetrics?: Record<string, unknown> | null;
         beats?: unknown;
@@ -216,8 +232,19 @@ server.tool(
       }>("run_scenario", params, 200_000);
 
       result = await enrichWithPixelHeuristics(result);
-      const images = await imagesFromPaths(result.imagePaths ?? []);
-      return textResult(JSON.stringify(result, null, 2), images);
+
+      const images = await attachImages(result.imagePaths ?? [], imgMode, {
+        violations: result.violations ?? [],
+        ok: result.ok,
+        passed: result.passed,
+      });
+
+      const payload = {
+        ...compactScenarioPayload(result as Record<string, unknown>, detail),
+        imagesAttached: images.length,
+      };
+
+      return textResult(formatJson(payload, detail), images);
     } catch (err) {
       return errorResult(err);
     }
@@ -273,7 +300,7 @@ server.tool(
       const result = await client.call("list_assets", {
         role: role ?? "",
         query: query ?? "",
-        limit: limit ?? 80,
+        limit: limit ?? 20,
       });
       return textResult(JSON.stringify(result, null, 2));
     } catch (err) {
@@ -284,18 +311,28 @@ server.tool(
 
 server.tool(
   "godot_place_asset",
-  "Instance a res:// PackedScene/GLB into the currently edited scene. Open world_3d.tscn or player_3d.tscn first. Then godot_capture to verify.",
+  "Instance a res:// PackedScene/GLB into the currently edited scene. Snaps to ground by default when Y is omitted (AABB feet on floor). Returns position, aabb, groundHit, violations. Open world_3d.tscn first.",
   {
     path: z.string().describe("res:// path to .glb/.gltf/.tscn"),
     parent: z.string().optional().describe("Parent NodePath relative to edited scene root."),
     name: z.string().optional(),
     position: z
-      .object({ x: z.number(), y: z.number(), z: z.number() })
-      .optional(),
+      .object({ x: z.number(), y: z.number().optional(), z: z.number() })
+      .optional()
+      .describe("XZ required for placement; omit Y to snap. Explicit Y disables snap unless snapToGround:true."),
     rotationDegrees: z
       .object({ x: z.number(), y: z.number(), z: z.number() })
       .optional(),
     scale: z.union([z.number(), z.object({ x: z.number(), y: z.number(), z: z.number() })]).optional(),
+    snapToGround: z
+      .boolean()
+      .optional()
+      .describe("Default true when Y omitted (or project.json world.snapToGround). False when Y explicit."),
+    groundMask: z.number().int().optional().describe("Physics collision mask for ground raycast."),
+    autoProbe: z
+      .boolean()
+      .optional()
+      .describe("Add placed node to HarnessProbe group. Default true."),
   },
   async (args) => {
     try {
@@ -325,6 +362,144 @@ server.tool(
 );
 
 server.tool(
+  "godot_measure",
+  "Measure a node's AABB / aspect / height_m / screen coverage. Prefer before and after landmark edits. Works in edited scene or Play.",
+  {
+    node: z.string().describe("NodePath or name (e.g. Landmarks/HeroMountainNorth)."),
+  },
+  async ({ node }) => {
+    try {
+      const result = await client.call("measure", { node });
+      return textResult(JSON.stringify(result, null, 2));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.tool(
+  "godot_look_at",
+  "Rotate a Node3D yaw to face a target node or world position (for framing landmark captures).",
+  {
+    node: z.string().optional().describe("Node to rotate. Default Player."),
+    target: z.string().optional().describe("Target node path/name."),
+    position: z
+      .object({ x: z.number(), y: z.number(), z: z.number() })
+      .optional()
+      .describe("World point to face if target omitted."),
+    pitch: z.number().optional().describe("Optional CameraPivot pitch degrees."),
+  },
+  async (args) => {
+    try {
+      const result = await client.call("look_at", args as Record<string, unknown>);
+      return textResult(JSON.stringify(result, null, 2));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.tool(
+  "godot_set_pose",
+  "Teleport / set yaw on a Node3D (Player proof angles). Prefer scenario set_pose beats for reproducibility.",
+  {
+    node: z.string().optional().describe("Node path/name. Default Player."),
+    position: z
+      .object({ x: z.number(), y: z.number(), z: z.number() })
+      .optional(),
+    yaw: z.number().optional().describe("Yaw degrees (Y rotation)."),
+    rotationDegrees: z
+      .object({ x: z.number(), y: z.number(), z: z.number() })
+      .optional(),
+  },
+  async (args) => {
+    try {
+      const result = await client.call("set_pose", args as Record<string, unknown>);
+      return textResult(JSON.stringify(result, null, 2));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.tool(
+  "godot_memory_get",
+  "Read AIHarness/project.json (floorY, snap defaults, clipMap, lessons). Call after godot_status. Omit section for summary.",
+  {
+    section: z
+      .enum(["world", "tuning", "probes", "assets", "animation", "lessons", "summary"])
+      .optional()
+      .describe("Optional section. Default summary."),
+  },
+  async ({ section }) => {
+    try {
+      const result = await client.call("memory_get", {
+        section: section && section !== "summary" ? section : "",
+      });
+      return textResult(JSON.stringify(result, null, 2));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.tool(
+  "godot_memory_set",
+  "Deep-merge a patch into AIHarness/project.json (world, tuning, animation.clipMap, lessons). Prefer small patches.",
+  {
+    patch: z.record(z.unknown()).describe("Partial project.json object to deep-merge."),
+  },
+  async ({ patch }) => {
+    try {
+      const result = await client.call("memory_set", { patch });
+      return textResult(JSON.stringify(result, null, 2));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.tool(
+  "godot_anim_dump",
+  "List AnimationPlayer clips + current state for a node (AnimationTree-aware). Cheap — prefer before captures.",
+  {
+    node: z.string().describe("NodePath or node name under edited/play scene (e.g. Player)."),
+  },
+  async ({ node }) => {
+    try {
+      const result = await client.call("anim_dump", { node });
+      return textResult(JSON.stringify(result, null, 2));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.tool(
+  "godot_anim_play",
+  "Force-play a clip on AnimationPlayer (disables AnimationTree for the check). Use seek + wait + scene_dump for timing.",
+  {
+    node: z.string().describe("NodePath or node name (e.g. Player)."),
+    clip: z.string().describe("Exact clip name from godot_anim_dump."),
+    seek: z.number().optional().describe("Seek seconds into the clip. Default 0."),
+    speedScale: z.number().optional().describe("Playback speed. Default 1."),
+  },
+  async ({ node, clip, seek, speedScale }) => {
+    try {
+      const result = await client.call("anim_play", {
+        node,
+        clip,
+        seek: seek ?? 0,
+        speedScale: speedScale ?? 1,
+      });
+      return textResult(JSON.stringify(result, null, 2));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.tool(
   "godot_compare_baseline",
   "Compare a candidate PNG against AIHarness/baselines/<name>.png using SSIM + pHash.",
   {
@@ -332,9 +507,12 @@ server.tool(
     candidate: z.string().describe("Absolute path to candidate PNG."),
     save: z.boolean().optional().describe("Copy candidate over baseline."),
     ssimThreshold: z.number().min(0).max(1).optional(),
+    includeImages: includeImagesZ,
   },
-  async ({ baseline, candidate, save, ssimThreshold }) => {
+  async ({ baseline, candidate, save, ssimThreshold, includeImages }) => {
     try {
+      const imgMode = resolveIncludeImages(includeImages as IncludeImagesMode | undefined);
+
       const resolved = await client.call<{
         baselinePath: string;
         candidatePath: string;
@@ -380,11 +558,20 @@ server.tool(
         cmp.passed = cmp.ssim >= ssimThreshold && cmp.phashDistance <= 10;
       }
 
-      const images = await imagesFromPaths(
-        [candidatePath, baselinePath, cmp.diffImagePath].filter(Boolean),
+      const imagePaths = compareImagePaths(
+        cmp.passed,
+        imgMode,
+        candidatePath,
+        baselinePath,
+        cmp.diffImagePath,
       );
+      const images = await imagesFromPaths(imagePaths);
+
       return textResult(
-        JSON.stringify({ baselinePath, candidatePath, ...cmp }, null, 2),
+        formatJson(
+          { baselinePath, candidatePath, ...cmp, imagesAttached: images.length },
+          "summary",
+        ),
         images,
       );
     } catch (err) {

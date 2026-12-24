@@ -1,0 +1,16 @@
+{
+  "id": "anim_smoke",
+  "displayName": "Animation Smoke",
+  "scene": "",
+  "defaultSeed": 42,
+  "beats": [
+    { "type": "wait", "duration": 0.3, "label": "settle" },
+    { "type": "anim_play", "node": "Player", "clip": "Idle", "seek": 0.0, "label": "idle" },
+    { "type": "wait", "duration": 0.2 },
+    { "type": "assert_anim", "node": "Player", "clip": "Idle", "minTime": 0.0, "maxTime": 1.0 },
+    { "type": "anim_play", "node": "Player", "clip": "Walk", "seek": 0.0, "label": "walk" },
+    { "type": "wait", "duration": 0.25 },
+    { "type": "assert_anim", "node": "Player", "clip": "Walk", "minTime": 0.0 },
+    { "type": "capture", "label": "walk_frame" }
+  ]
+}

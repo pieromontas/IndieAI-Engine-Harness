@@ -16,6 +16,18 @@ func queue_action(action: String, duration: float = 0.2, value: float = 1.0) -> 
 	})
 
 
+func can_press(action: String) -> bool:
+	return InputMap.has_action(action) or _key_from_name(action) != KEY_NONE
+
+
+## Press or release without a timer; the action stays held until it is released.
+func set_pressed(action: String, pressed: bool, value: float = 1.0) -> void:
+	if pressed:
+		_press(action, value)
+	else:
+		_release(action)
+
+
 func _process(delta: float) -> void:
 	if _pending.is_empty():
 		return
@@ -94,5 +106,11 @@ func _key_from_name(name: String) -> Key:
 			return KEY_UP
 		"DOWN":
 			return KEY_DOWN
+		"SHIFT", "SPRINT":
+			return KEY_SHIFT
+		"CTRL", "CONTROL":
+			return KEY_CTRL
+		"ALT":
+			return KEY_ALT
 		_:
 			return KEY_NONE

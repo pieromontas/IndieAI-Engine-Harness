@@ -199,6 +199,37 @@ export async function ensureKitDirs(projectRoot?: string): Promise<{
     );
     created.push("CREDITS.md");
   }
+  // Seed project memory if missing
+  const memoryPath = path.join(root, "AIHarness", "project.json");
+  if (!fs.existsSync(memoryPath)) {
+    await fsp.mkdir(path.dirname(memoryPath), { recursive: true });
+    const template = path.join(HERE, "..", "..", "templates", "AIHarness", "project.json");
+    if (fs.existsSync(template)) {
+      await fsp.copyFile(template, memoryPath);
+    } else {
+      await fsp.writeFile(
+        memoryPath,
+        JSON.stringify(
+          {
+            version: 1,
+            world: { mainScene: "res://scenes/world_3d.tscn", floorY: 0, snapToGround: true },
+            tuning: { playerTargetHeight: 1.85, monsterScaleRange: [0.8, 1.2] },
+            assets: {},
+            animation: {
+              playerNode: "Player",
+              clipMap: { idle: "", walk: "", run: "", attack: "", dodge: "", hit: "", death: "" },
+              defaults: { walkSpeedScale: 1, xfade: 0.12, attackHitNormalized: 0.35 },
+            },
+            lessons: [],
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+    }
+    created.push("AIHarness/project.json");
+  }
   return { projectRoot: root.replace(/\\/g, "/"), created, existed };
 }
 

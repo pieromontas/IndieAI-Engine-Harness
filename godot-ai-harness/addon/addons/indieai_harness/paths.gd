@@ -8,6 +8,8 @@ const ROOT_DIR_NAME := "AIHarness"
 const PROBE_GROUP := "HarnessProbe"
 const DEFAULT_PORT := 8789
 const RUNTIME_PORT := 8790
+## Set by the editor around a harness launch; the game inherits it and seeds itself.
+const SEED_ENV := "INDIEAI_HARNESS_SEED"
 
 
 static func project_root() -> String:
@@ -30,13 +32,17 @@ static func baselines_dir() -> String:
 	return harness_root().path_join("baselines")
 
 
+static func memory_path() -> String:
+	return harness_root().path_join("project.json")
+
+
 static func ensure_dirs() -> void:
 	for d in [harness_root(), scenarios_dir(), runs_dir(), baselines_dir()]:
 		DirAccess.make_dir_recursive_absolute(d)
 
 
 static func new_run_id() -> String:
-	return "run-%s-%d" % [Time.get_datetime_string_from_system().replace(":", ""), randi() % 10000]
+	return "run-%s-%d" % [Time.get_datetime_string_from_system().replace(":", ""), Time.get_ticks_usec() % 10000]
 
 
 static func run_dir(run_id: String) -> String:

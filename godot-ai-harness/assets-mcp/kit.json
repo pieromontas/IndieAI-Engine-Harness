@@ -42,6 +42,8 @@
     "assets/kaykit/animations",
     "assets/kaykit/dungeon",
     "assets/quaternius/monsters",
-    "AIHarness/scenarios"
+    "AIHarness/scenarios",
+    "AIHarness/baselines",
+    "AIHarness/runs"
   ]
 }
