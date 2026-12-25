@@ -10,7 +10,7 @@ from typing import Any
 from . import paths
 
 _LINE_RE = re.compile(
-    r"^(?P<ts>\[[^\]]+\])?\s*(?P<cat>[A-Za-z0-9_.]+):\s*(?P<sev>Error|Warning|Display|Log|Verbose|Fatal|VeryVerbose):\s*(?P<msg>.*)$"
+    r"^(?P<ts>(?:\[[^\]]*\])*)\s*(?P<cat>[A-Za-z0-9_.]+):\s*(?P<sev>Error|Warning|Display|Log|Verbose|Fatal|VeryVerbose):\s*(?P<msg>.*)$"
 )
 
 _SEVERITY_RANK = {

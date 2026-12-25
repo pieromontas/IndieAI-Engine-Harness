@@ -8,7 +8,7 @@ Sibling to [`unity-ai-harness`](../unity-ai-harness/README.md) (8787) and [`unre
 
 1. Godot Editor open, **Project → Project Settings → Plugins → IndieAI Harness** enabled. Output shows `[AIHarness] Listening on 127.0.0.1:8789`.
 2. In Cursor / Antigravity: *“Run the `smoke` scenario and fix what you see.”*
-3. Agent calls `godot_run_scenario` → PNGs + JSON → edits code → `godot_refresh` → re-runs same seed → `godot_compare_baseline` before declaring done.
+3. Agent calls `godot_run_scenario` → JSON report, plus PNGs when something fails → edits code → `godot_refresh` → re-runs same seed → `godot_compare_baseline` before declaring done.
 
 ```text
 Cursor / Antigravity
@@ -71,6 +71,7 @@ Env:
 | `GODOT_HARNESS_HOST` | `127.0.0.1` | Bridge host |
 | `GODOT_HARNESS_IMAGE_WIDTH` | `768` | Downscale width |
 | `GODOT_HARNESS_SSIM_THRESHOLD` | `0.95` | Baseline pass threshold |
+| `GODOT_HARNESS_MAX_CHANGED_PERCENT` | `0.1` | Baseline fails when more than this share of the picture (in percent) visibly changed |
 
 Offline verify (no Godot required):
 
@@ -88,7 +89,7 @@ npm run test:e2e
 | `godot_memory_set` | `memory_set` | Deep-merge patch into project memory |
 | `godot_console` | `console` | errors, warnings and prints from the editor and the game (Godot 4.5+) |
 | `godot_refresh` | `refresh` | filesystem scan |
-| `godot_capture` | `capture` | PNG + probes; Node adds pixel heuristics |
+| `godot_capture` | `capture` | PNG, embedded on failure; probes with `responseDetail: full`; Node adds pixel heuristics |
 | `godot_scene_dump` | `scene_dump` | probes + AABB/minY/anim (no pixels) |
 | `godot_list_scenarios` | `list_scenarios` | `AIHarness/scenarios/*.json` |
 | `godot_run_scenario` | `run_scenario` | Play + seeded beats; **stops Play when done** (pass `keepPlaying: true` to leave it open) |
@@ -102,7 +103,7 @@ npm run test:e2e
 | `godot_set_pose` | `set_pose` | Teleport / set yaw for proof angles |
 | `godot_anim_dump` | `anim_dump` | List clips + current state (AnimationTree-aware) |
 | `godot_anim_play` | `anim_play` | Force-play clip (bypasses AnimationTree) |
-| `godot_compare_baseline` | `compare_baseline` | SSIM + pHash in Node |
+| `godot_compare_baseline` | `compare_baseline` | SSIM, pHash and `changedPercent`, in Node |
 
 ### Placement
 
@@ -125,12 +126,12 @@ Capture/scenario/compare tools accept:
 | Param / env | Default | Meaning |
 | --- | --- | --- |
 | `includeImages` / `HARNESS_INCLUDE_IMAGES` | `on-failure` | Embed PNGs only when violations, `ok: false`, or baseline fails |
-| `responseDetail` / `HARNESS_RESPONSE_DETAIL` | `summary` | Omit verbose `actors` / `console` / per-beat violations |
-| `HARNESS_MAX_IMAGES` | `3` | Cap inline images when escalating |
-| `includeImages: final-only` | — | At most the last scenario capture beat |
-| `includeImages: always` | — | Use for visual polish tasks only |
+| `responseDetail` / `HARNESS_RESPONSE_DETAIL` | `summary` | Omit `actors`, `console` and beat timing. Console errors are still counted and quoted, and beats keep their violation codes |
+| `HARNESS_MAX_IMAGES` | `3` | Cap inline images. On failure, captures with violations come first |
+| `includeImages: final-only` | — | Embed only the last capture, pass or fail. `compare_baseline` treats it as `on-failure` |
+| `includeImages: always` / `never` | — | Always embed the most recent captures (up to `HARNESS_MAX_IMAGES`), or none |
 
-Full JSON reports remain on disk at `AIHarness/runs/<runId>/report.json`. Prefer `godot_scene_dump` / `godot_anim_dump` before captures.
+Full JSON reports remain on disk at `AIHarness/runs/<runId>/report.json`. The MCP server checks the pixels afterwards, so black-screen and material findings (and the failure they cause) are only in the tool response. Prefer `godot_scene_dump` / `godot_anim_dump` before captures.
 
 
 Separate server **`godot-assets`** (no Godot required for catalog):
@@ -184,7 +185,7 @@ Report fields:
 | Field | Meaning |
 | --- | --- |
 | `ran` | Scenario executed (captures worked) |
-| `passed` / `ok` | Accept checks + no failed beats or script errors |
+| `passed` / `ok` | Accept checks + no failed beats, script errors, black screens or magenta frames |
 | `gameErrors` | Errors the game logged during the run |
 | `verdict` | Human-readable PASS/FAIL reason |
 | `checks[]` | Per-assert `got` / `want` / `pass` |

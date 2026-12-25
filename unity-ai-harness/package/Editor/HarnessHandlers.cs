@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Threading;
 using IndieAI.Harness;
 using UnityEditor;
 using UnityEngine;
@@ -10,27 +9,20 @@ namespace IndieAI.Harness.Editor
 {
     /// <summary>
     /// Main-thread method dispatch for bridge requests.
-    /// Returning null from <see cref="Dispatch"/> means the handler will call
-    /// <see cref="HarnessBridge.CompleteDeferred"/> later (used by run_scenario).
+    /// Returning null from <see cref="Dispatch"/> means the answer comes later through the
+    /// callback, or through "job_result" when a domain reload cut the connection.
     /// </summary>
     public static class HarnessHandlers
     {
-        static ScenarioRunReport _pendingReport;
-        static bool _scenarioDone;
-        static string _deferredResponseId;
-        static Action<BridgeResponse> _deferredComplete;
-        static bool _playModeHooked;
-        static Scenario _scenarioToRun;
-        static int _seedToRun;
-
         public static BridgeResponse Dispatch(BridgeRequest req, Action<BridgeResponse> completeDeferred)
         {
             switch (req.method)
             {
                 case "status": return Ok(req.id, Status());
                 case "console": return Ok(req.id, Console(req.paramsJson));
-                case "refresh": return Ok(req.id, Refresh());
-                case "capture": return Ok(req.id, Capture(req.paramsJson));
+                case "refresh": return BeginRefresh(req, completeDeferred);
+                case "job_result": return Ok(req.id, HarnessJobs.Lookup(ParseParams(req.paramsJson).Get("job", "")));
+                case "capture": return Capture(req);
                 case "scene_dump": return Ok(req.id, HarnessCapture.DumpScene());
                 case "list_scenarios": return Ok(req.id, ListScenarios());
                 case "run_scenario": return BeginScenario(req, completeDeferred);
@@ -95,38 +87,27 @@ namespace IndieAI.Harness.Editor
             return new ConsoleResult { entries = ConsoleBuffer.Snapshot(severity, since) };
         }
 
-        static RefreshResult Refresh()
+        static BridgeResponse Error(string id, string message)
         {
-            var started = DateTime.UtcNow;
-            AssetDatabase.Refresh();
-
-            float timeout = 120f;
-            float waited = 0f;
-            while (EditorApplication.isCompiling && waited < timeout)
-            {
-                Thread.Sleep(50);
-                waited += 0.05f;
-            }
-
-            var errors = new List<string>();
-            foreach (var e in ConsoleBuffer.Snapshot("Error"))
-                errors.Add(e.message);
-
-            bool hasErrors = errors.Count > 0 || EditorUtility.scriptCompilationFailed;
-
-            return new RefreshResult
-            {
-                compiled = !EditorApplication.isCompiling,
-                hasErrors = hasErrors,
-                errors = errors.ToArray(),
-                waitSeconds = (float)(DateTime.UtcNow - started).TotalSeconds
-            };
+            return new BridgeResponse { id = id, ok = false, error = message, resultJson = "{}" };
         }
 
-        static CaptureResult Capture(string paramsJson)
+        static BridgeResponse BeginRefresh(BridgeRequest req, Action<BridgeResponse> completeDeferred)
         {
-            var p = ParseParams(paramsJson);
+            if (HarnessScenarioJob.IsActive)
+                return Error(req.id, "A scenario is running. Wait for it to finish before refreshing.");
+
+            HarnessRefresh.Begin(req.id, completeDeferred);
+            return null; // answered when compilation ends
+        }
+
+        static BridgeResponse Capture(BridgeRequest req)
+        {
+            var p = ParseParams(req.paramsJson);
             string camera = p.Get("camera", "");
+            if (!string.IsNullOrEmpty(camera) && HarnessCapture.FindCamera(camera) == null)
+                return Error(req.id, $"Camera '{camera}' not found. Active cameras: {HarnessCapture.CameraNames()}.");
+
             int width = 0, height = 0;
             int.TryParse(p.Get("width", "0"), out width);
             int.TryParse(p.Get("height", "0"), out height);
@@ -136,7 +117,7 @@ namespace IndieAI.Harness.Editor
             var result = HarnessCapture.CaptureNow(runId, camera, width, height);
             ReportWriter.WriteCaptureSidecar(result);
             HarnessBridge.LastRunId = result.runId;
-            return result;
+            return Ok(req.id, result);
         }
 
         static ScenarioListResult ListScenarios()
@@ -162,149 +143,39 @@ namespace IndieAI.Harness.Editor
 
         static BridgeResponse BeginScenario(BridgeRequest req, Action<BridgeResponse> completeDeferred)
         {
-            // Recover from a client timeout that left the deferred lock set after Play already stopped.
-            if (_deferredComplete != null && !EditorApplication.isPlaying && !_scenarioDone)
-            {
-                _deferredComplete = null;
-                _scenarioToRun = null;
-                _deferredResponseId = null;
-            }
-
-            // Recover when Play is up but the runner is not actually active (stale lock).
-            if (_deferredComplete != null && !ScenarioRunner.IsRunning && !_scenarioDone)
-            {
-                _deferredComplete = null;
-                _scenarioToRun = null;
-                _deferredResponseId = null;
-            }
-
-            if (_deferredComplete != null)
-            {
-                return new BridgeResponse
-                {
-                    id = req.id,
-                    ok = false,
-                    error = "A scenario is already running.",
-                    resultJson = "{}"
-                };
-            }
+            if (HarnessScenarioJob.IsActive)
+                return Error(req.id, "A scenario is already running.");
+            if (HarnessRefresh.IsRunning)
+                return Error(req.id, "A refresh is still compiling. Wait for unity_refresh to finish.");
 
             var p = ParseParams(req.paramsJson);
             string scenarioId = p.Get("scenario", "");
-            int seed = 42;
-            int.TryParse(p.Get("seed", "42"), out seed);
 
             var scenario = FindScenario(scenarioId);
             if (scenario == null)
-            {
-                return new BridgeResponse
-                {
-                    id = req.id,
-                    ok = false,
-                    error = $"Scenario '{scenarioId}' not found. Create one via Assets → Create → IndieAI → Harness Scenario.",
-                    resultJson = "{}"
-                };
-            }
+                return Error(req.id, $"Scenario '{scenarioId}' not found. Create one via Assets → Create → IndieAI → Harness Scenario.");
 
-            if (!p.Has("seed")) seed = scenario.defaultSeed;
+            if (!int.TryParse(p.Get("seed", ""), out var seed))
+                seed = scenario.defaultSeed;
 
-            _pendingReport = null;
-            _scenarioDone = false;
-            _deferredResponseId = req.id;
-            _deferredComplete = completeDeferred;
-            _scenarioToRun = scenario;
-            _seedToRun = seed;
-
-            // Always hook play-mode exit so a stuck deferred lock can clear if Play stops early.
-            EnsurePlayModeHook();
-            // Paused Play mode freezes scenario Wait beats (captureDeltaTime never advances).
-            if (EditorApplication.isPaused)
-                EditorApplication.isPaused = false;
-
-            if (!EditorApplication.isPlaying)
-            {
-                EditorApplication.isPlaying = true;
-                // After play mode enters, playModeStateChanged will start the runner.
-                return null; // deferred
-            }
-
-            StartRunnerNow();
-            return null; // deferred
-        }
-
-        static void EnsurePlayModeHook()
-        {
-            if (_playModeHooked) return;
-            EditorApplication.playModeStateChanged += OnPlayModeChanged;
-            _playModeHooked = true;
-        }
-
-        static void OnPlayModeChanged(PlayModeStateChange state)
-        {
-            if (state == PlayModeStateChange.EnteredPlayMode && _deferredComplete != null && _scenarioToRun != null)
-            {
-                // Re-resolve scenario asset after potential domain reload
-                var id = _scenarioToRun.Id;
-                _scenarioToRun = FindScenario(id) ?? _scenarioToRun;
-                StartRunnerNow();
-            }
-
-            if (state == PlayModeStateChange.EnteredEditMode && _deferredComplete != null && !_scenarioDone)
-            {
-                // Play mode exited before completion
-                FinishDeferred(new BridgeResponse
-                {
-                    id = _deferredResponseId,
-                    ok = false,
-                    error = "Play mode exited before the scenario finished.",
-                    resultJson = "{}"
-                });
-            }
-        }
-
-        static void StartRunnerNow()
-        {
-            if (_scenarioToRun == null || _deferredComplete == null) return;
-
-            var runner = ScenarioRunner.Ensure();
-            var scenario = _scenarioToRun;
-            var seed = _seedToRun;
-
-            runner.Begin(scenario, seed, report =>
-            {
-                _pendingReport = report;
-                _scenarioDone = true;
-                HarnessBridge.LastRunId = report.runId;
-                FinishDeferred(Ok(_deferredResponseId, report));
-            });
-        }
-
-        static void FinishDeferred(BridgeResponse response)
-        {
-            var cb = _deferredComplete;
-            _deferredComplete = null;
-            _scenarioToRun = null;
-            _deferredResponseId = null;
-            cb?.Invoke(response);
+            HarnessScenarioJob.Begin(req.id, AssetDatabase.GetAssetPath(scenario), seed, completeDeferred);
+            return null; // answered when the scenario ends
         }
 
         static StopPlayResult StopPlay()
         {
             bool wasPlaying = EditorApplication.isPlaying;
-            bool clearedDeferred = _deferredComplete != null;
-            _deferredComplete = null;
-            _scenarioToRun = null;
-            _deferredResponseId = null;
-            _scenarioDone = false;
+            bool cleared = HarnessScenarioJob.Cancel("Play mode was stopped before the scenario finished.");
 
-            if (EditorApplication.isPlaying)
+            // Entering Play mode may have been requested but not applied yet.
+            if (EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode)
                 EditorApplication.isPlaying = false;
 
             return new StopPlayResult
             {
                 wasPlaying = wasPlaying,
                 isPlaying = EditorApplication.isPlaying,
-                clearedDeferred = clearedDeferred
+                clearedDeferred = cleared
             };
         }
 
@@ -322,6 +193,8 @@ namespace IndieAI.Harness.Editor
             if (!EditorApplication.isPlaying)
                 return new InputResult { queued = false, action = action, duration = duration };
 
+            HarnessScenarioJob.KeepRunningInBackground();
+            ScenarioRunner.Ensure(); // counts the hold time down, also outside scenarios
             HarnessInput.Queue(action, duration, value);
             return new InputResult { queued = true, action = action, duration = duration };
         }

@@ -5,7 +5,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GodotClient } from "./godotClient.js";
-import { analyzePixels, compareImages } from "./image.js";
+import { compareImages } from "./compare.js";
+import { analyzePixels } from "./image.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.GODOT_HARNESS_PORT ?? 8789);

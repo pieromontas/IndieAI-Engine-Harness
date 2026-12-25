@@ -50,6 +50,16 @@ namespace IndieAI.Harness
             }
         }
 
+        /// <summary>Lets go of an action before its hold time runs out.</summary>
+        public static void Release(string action)
+        {
+            lock (Gate)
+            {
+                Held.RemoveAll(h => h.action == action);
+                PressedThisFrame.Remove(action);
+            }
+        }
+
         public static bool IsActive(string action)
         {
             lock (Gate)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using UnityEngine;
@@ -43,7 +44,7 @@ namespace IndieAI.Harness
             Append(sb, "error", r.error ?? ""); sb.Append(",");
             Append(sb, "startedAt", r.startedAt ?? ""); sb.Append(",");
             Append(sb, "finishedAt", r.finishedAt ?? ""); sb.Append(",");
-            sb.Append("\"durationSeconds\":").Append(r.durationSeconds.ToString("R")).Append(",");
+            sb.Append("\"durationSeconds\":").Append(r.durationSeconds.ToString("R", CultureInfo.InvariantCulture)).Append(",");
             Append(sb, "reportPath", r.reportPath ?? ""); sb.Append(",");
 
             sb.Append("\"beats\":[");
@@ -87,7 +88,7 @@ namespace IndieAI.Harness
             sb.Append("\"index\":").Append(b.index).Append(",");
             Append(sb, "type", b.type); sb.Append(",");
             Append(sb, "detail", b.detail ?? ""); sb.Append(",");
-            sb.Append("\"elapsedSeconds\":").Append(b.elapsedSeconds.ToString("R")).Append(",");
+            sb.Append("\"elapsedSeconds\":").Append(b.elapsedSeconds.ToString("R", CultureInfo.InvariantCulture)).Append(",");
             Append(sb, "imagePath", b.imagePath ?? ""); sb.Append(",");
             sb.Append("\"violations\":");
             AppendViolations(sb, b.violations);
@@ -98,9 +99,9 @@ namespace IndieAI.Harness
         {
             if (m == null) { sb.Append("null"); return; }
             sb.Append("{");
-            sb.Append("\"meanLuminance\":").Append(m.meanLuminance.ToString("R")).Append(",");
-            sb.Append("\"magentaRatio\":").Append(m.magentaRatio.ToString("R")).Append(",");
-            sb.Append("\"frameTimeMs\":").Append(m.frameTimeMs.ToString("R")).Append(",");
+            sb.Append("\"meanLuminance\":").Append(m.meanLuminance.ToString("R", CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"magentaRatio\":").Append(m.magentaRatio.ToString("R", CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"frameTimeMs\":").Append(m.frameTimeMs.ToString("R", CultureInfo.InvariantCulture)).Append(",");
             sb.Append("\"drawCalls\":").Append(m.drawCalls).Append(",");
             sb.Append("\"triangles\":").Append(m.triangles).Append(",");
             sb.Append("\"probeCount\":").Append(m.probeCount).Append(",");
@@ -139,7 +140,7 @@ namespace IndieAI.Harness
                 Append(sb, "type", e.type); sb.Append(",");
                 Append(sb, "message", e.message); sb.Append(",");
                 Append(sb, "stackTrace", e.stackTrace ?? ""); sb.Append(",");
-                sb.Append("\"timestamp\":").Append(e.timestamp.ToString("R"));
+                sb.Append("\"timestamp\":").Append(e.timestamp.ToString("R", CultureInfo.InvariantCulture));
                 sb.Append("}");
             }
             sb.Append("]");

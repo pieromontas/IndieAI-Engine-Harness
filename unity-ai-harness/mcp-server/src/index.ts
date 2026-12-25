@@ -5,18 +5,42 @@ import { z } from "zod";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { UnityClient } from "./unityClient.js";
-import { compareImages, loadAndDownscale } from "./image.js";
-
-type ContentBlock =
-  | { type: "text"; text: string }
-  | { type: "image"; data: string; mimeType: string };
+import { compareImages } from "./compare.js";
+import {
+  compareImagePaths,
+  compactCapturePayload,
+  compactScenarioPayload,
+  defaultMaxImages,
+  formatJson,
+  imagesFromPaths,
+  resolveIncludeImages,
+  resolveResponseDetail,
+  selectImagePaths,
+  shouldAttachImages,
+  trimConsole,
+  type IncludeImagesMode,
+  type ResponseDetail,
+} from "./response.js";
+import type { ContentBlock } from "./types.js";
 
 const client = new UnityClient();
 
 const server = new McpServer({
   name: "unity-ai-harness",
-  version: "0.1.0",
+  version: "0.2.0",
 });
+
+const includeImagesZ = z
+  .enum(["never", "on-failure", "final-only", "always"])
+  .optional()
+  .describe(
+    "When to embed PNGs. Default on-failure (HARNESS_INCLUDE_IMAGES env). final-only embeds the last capture, pass or fail. Use always for visual polish.",
+  );
+
+const responseDetailZ = z
+  .enum(["summary", "full"])
+  .optional()
+  .describe("summary omits probe actors, raw console and beat timing, but keeps console error counts and messages. full returns everything the engine sent; scenarios have no probe actors, use scene_dump or capture for those.");
 
 function textResult(text: string, extra: ContentBlock[] = []) {
   return { content: [{ type: "text" as const, text }, ...extra] };
@@ -30,30 +54,19 @@ function errorResult(err: unknown) {
   };
 }
 
-async function imagesFromPaths(
+async function attachImages(
   paths: string[],
-  escalateAll = false,
-  violations: Array<{ severity?: string }> = [],
+  mode: IncludeImagesMode,
+  opts: {
+    violations?: Array<{ severity?: string }>;
+    ok?: boolean;
+    passed?: boolean;
+    beats?: unknown;
+  },
 ): Promise<ContentBlock[]> {
-  const hasError = violations.some((v) => v.severity === "error");
-  const shouldAttach = escalateAll || hasError || violations.length > 0;
-  if (!shouldAttach && paths.length > 0) {
-    // Still attach one thumbnail when there are warning-level or no violations? Plan says
-    // escalate on violations. Always attach up to 3 for scenario/capture usefulness.
-  }
-
-  const blocks: ContentBlock[] = [];
-  const limited = paths.filter(Boolean).slice(0, 6);
-  for (const p of limited) {
-    const img = await loadAndDownscale(p);
-    if (!img) continue;
-    blocks.push({
-      type: "image",
-      data: img.base64,
-      mimeType: "image/png",
-    });
-  }
-  return blocks;
+  const attach = shouldAttachImages(mode, opts);
+  const selected = selectImagePaths(paths, mode, attach, defaultMaxImages(), opts.beats);
+  return imagesFromPaths(selected);
 }
 
 server.tool(
@@ -82,14 +95,22 @@ server.tool(
       .number()
       .optional()
       .describe("Unix timestamp (seconds); only return entries after this."),
+    limit: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe("Max entries to return. Default 20."),
   },
-  async ({ severity, since }) => {
+  async ({ severity, since, limit }) => {
     try {
       const result = await client.call("console", {
         severity: severity ?? "Warning",
         since: since ?? 0,
       });
-      return textResult(JSON.stringify(result, null, 2));
+      const cap = limit ?? 20;
+      const trimmed = trimConsole(result, cap);
+      return textResult(JSON.stringify(trimmed, null, 2));
     } catch (err) {
       return errorResult(err);
     }
@@ -98,11 +119,11 @@ server.tool(
 
 server.tool(
   "unity_refresh",
-  "Trigger AssetDatabase.Refresh(), wait for script compile, and return compile errors. Call after editing C# files.",
+  "Import changed files, wait for script compilation and reload, and return compile errors. Stops Play mode first. Call after editing C# files.",
   {},
   async () => {
     try {
-      const result = await client.call("refresh", {}, 130_000);
+      const result = await client.callAcrossReload("refresh", {}, 300_000);
       return textResult(JSON.stringify(result, null, 2));
     } catch (err) {
       return errorResult(err);
@@ -112,14 +133,19 @@ server.tool(
 
 server.tool(
   "unity_capture",
-  "Capture a screenshot from the active (or named) camera plus probe state, metrics, and heuristic violations.",
+  "Capture a screenshot from the active (or named) camera plus probe state, metrics, and heuristic violations. By default the image is embedded only when there are violations, and probe state is left out: use includeImages: always and responseDetail: full to get them. consoleErrors comes from the recent console, so entries can predate this capture.",
   {
     width: z.number().int().positive().optional().describe("Optional render width."),
     height: z.number().int().positive().optional().describe("Optional render height."),
     camera: z.string().optional().describe("Camera GameObject name. Defaults to Camera.main."),
+    includeImages: includeImagesZ,
+    responseDetail: responseDetailZ,
   },
-  async ({ width, height, camera }) => {
+  async ({ width, height, camera, includeImages, responseDetail }) => {
     try {
+      const imgMode = resolveIncludeImages(includeImages as IncludeImagesMode | undefined);
+      const detail = resolveResponseDetail(responseDetail as ResponseDetail | undefined);
+
       const result = await client.call<{
         runId: string;
         imagePath: string;
@@ -133,27 +159,16 @@ server.tool(
         camera: camera ?? "",
       });
 
-      const images = await imagesFromPaths(
-        [result.imagePath],
-        true,
-        result.violations ?? [],
+      const images = await attachImages([result.imagePath], imgMode, {
+        violations: result.violations ?? [],
+      });
+
+      const payload = compactCapturePayload(
+        { ...result, imagesAttached: images.length },
+        detail,
       );
 
-      return textResult(
-        JSON.stringify(
-          {
-            runId: result.runId,
-            imagePath: result.imagePath,
-            metrics: result.metrics,
-            actors: result.actors,
-            violations: result.violations,
-            console: result.console,
-          },
-          null,
-          2,
-        ),
-        images,
-      );
+      return textResult(formatJson(payload, detail), images);
     } catch (err) {
       return errorResult(err);
     }
@@ -190,17 +205,22 @@ server.tool(
 
 server.tool(
   "unity_run_scenario",
-  "Enter Play mode if needed, run a seeded Scenario, and return the report plus capture images. Always re-run after code edits.",
+  "Enter Play mode if needed, run a seeded Scenario, and return the report. Images are embedded only on failure unless includeImages is set. Check consoleErrors: exceptions do not fail the run. Always re-run after code edits.",
   {
     scenario: z.string().describe("Scenario id, asset name, or display name."),
     seed: z.number().int().optional().describe("RNG seed. Defaults to the scenario's defaultSeed."),
+    includeImages: includeImagesZ,
+    responseDetail: responseDetailZ,
   },
-  async ({ scenario, seed }) => {
+  async ({ scenario, seed, includeImages, responseDetail }) => {
     try {
+      const imgMode = resolveIncludeImages(includeImages as IncludeImagesMode | undefined);
+      const detail = resolveResponseDetail(responseDetail as ResponseDetail | undefined);
+
       const params: Record<string, unknown> = { scenario };
       if (seed !== undefined) params.seed = seed;
 
-      const result = await client.call<{
+      const result = await client.callAcrossReload<{
         runId: string;
         ok: boolean;
         error?: string;
@@ -217,13 +237,18 @@ server.tool(
         durationSeconds?: number;
       }>("run_scenario", params, 200_000);
 
-      const images = await imagesFromPaths(
-        result.imagePaths ?? [],
-        true,
-        result.violations ?? [],
-      );
+      const images = await attachImages(result.imagePaths ?? [], imgMode, {
+        violations: result.violations ?? [],
+        ok: result.ok,
+        beats: result.beats,
+      });
 
-      return textResult(JSON.stringify(result, null, 2), images);
+      const payload = {
+        ...compactScenarioPayload(result as Record<string, unknown>, detail),
+        imagesAttached: images.length,
+      };
+
+      return textResult(formatJson(payload, detail), images);
     } catch (err) {
       return errorResult(err);
     }
@@ -254,7 +279,7 @@ server.tool(
 
 server.tool(
   "unity_compare_baseline",
-  "Compare a candidate capture PNG against a named baseline using SSIM + perceptual hash. Optionally save the candidate as the new baseline.",
+  "Compare a candidate capture PNG against a named baseline using SSIM + perceptual hash + the share of the picture that visibly changed (changedPercent). Optionally save the candidate as the new baseline.",
   {
     baseline: z
       .string()
@@ -265,9 +290,20 @@ server.tool(
       .optional()
       .describe("If true, copy candidate over the baseline after resolving paths."),
     ssimThreshold: z.number().min(0).max(1).optional().describe("Default 0.95."),
+    maxChangedPercent: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe(
+        "Fail when more than this share of the picture visibly changed. Default 0.1. For scenes with particles or other random motion, raise it and lower ssimThreshold.",
+      ),
+    includeImages: includeImagesZ,
   },
-  async ({ baseline, candidate, save, ssimThreshold }) => {
+  async ({ baseline, candidate, save, ssimThreshold, maxChangedPercent, includeImages }) => {
     try {
+      const imgMode = resolveIncludeImages(includeImages as IncludeImagesMode | undefined);
+
       const resolved = await client.call<{
         baselinePath: string;
         candidatePath: string;
@@ -282,50 +318,47 @@ server.tool(
       const baselinePath = resolved.baselinePath;
       const candidatePath = resolved.candidatePath || candidate;
 
+      // The bridge does not say so when a missing candidate could not be saved.
+      try {
+        await fs.access(candidatePath);
+      } catch {
+        return errorResult(new Error(`Candidate image not found: ${candidatePath}`));
+      }
+
       try {
         await fs.access(baselinePath);
       } catch {
-        if (save) {
-          return textResult(
-            JSON.stringify(
-              {
-                baselinePath,
-                candidatePath,
-                saved: true,
-                passed: true,
-                message: "No prior baseline; candidate saved as new baseline.",
-              },
-              null,
-              2,
-            ),
-          );
-        }
         return errorResult(
           new Error(
-            `Baseline not found at ${baselinePath}. Re-run with save:true to create one.`,
+            `Baseline not found at ${baselinePath}. ${save ? "The Editor could not save the candidate there." : "Re-run with save:true to create one."}`,
           ),
         );
       }
 
-      await fs.access(candidatePath);
       const diffPath = path.join(
         path.dirname(candidatePath),
         `diff_vs_${baseline}.png`,
       );
 
-      const cmp = await compareImages(baselinePath, candidatePath, diffPath);
-      if (ssimThreshold !== undefined) {
-        cmp.ssimThreshold = ssimThreshold;
-        cmp.passed = cmp.ssim >= ssimThreshold && cmp.phashDistance <= 10;
-      }
+      const cmp = await compareImages(baselinePath, candidatePath, diffPath, {
+        ssimThreshold,
+        maxChangedPercent,
+      });
 
-      const images = await imagesFromPaths(
-        [candidatePath, baselinePath, cmp.diffImagePath].filter(Boolean),
-        true,
+      const imagePaths = compareImagePaths(
+        cmp.passed,
+        imgMode,
+        candidatePath,
+        baselinePath,
+        cmp.diffImagePath,
       );
+      const images = await imagesFromPaths(imagePaths);
 
       return textResult(
-        JSON.stringify({ baselinePath, candidatePath, ...cmp }, null, 2),
+        formatJson(
+          { baselinePath, candidatePath, ...cmp, imagesAttached: images.length },
+          "summary",
+        ),
         images,
       );
     } catch (err) {
