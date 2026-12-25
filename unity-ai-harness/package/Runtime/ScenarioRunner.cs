@@ -16,6 +16,8 @@ namespace IndieAI.Harness
         public static bool IsRunning { get; private set; }
         public static ScenarioRunReport LastReport { get; private set; }
 
+        const float MaxInputStep = 0.05f;
+
         Scenario _scenario;
         int _seed;
         Action<ScenarioRunReport> _onComplete;
@@ -31,35 +33,100 @@ namespace IndieAI.Harness
             return Instance;
         }
 
+        // Also runs after scripts recompile during Play mode, which clears Instance but keeps
+        // this object. Without it Ensure() would add a second runner.
+        void OnEnable()
+        {
+            if (Instance == null) Instance = this;
+        }
+
         void OnDestroy()
         {
             if (Instance == this) Instance = null;
-            // Domain reload disabled: clear sticky static if Play stops mid-run.
+            // Domain reload disabled: clear sticky statics if Play stops mid-run.
+            Abort();
+        }
+
+        /// <summary>Stops the current scenario without reporting it.</summary>
+        public void Abort()
+        {
+            StopAllCoroutines();
+            RestoreTime();
+            HarnessInput.Clear();
+            _onComplete = null;
             IsRunning = false;
+        }
+
+        // While a scenario runs, its beats count input down in scenario time.
+        void LateUpdate()
+        {
+            // Capped, so a hitch or time spent frozen does not use up a whole press.
+            if (!IsRunning) HarnessInput.Tick(StepSeconds(Mathf.Min(Time.unscaledDeltaTime, MaxInputStep)));
+        }
+
+        static float StepSeconds(float realTime)
+        {
+            return Time.captureDeltaTime > 0 ? Time.captureDeltaTime : realTime;
+        }
+
+        void RestoreTime()
+        {
+            if (!_ownedCaptureDelta) return;
+            Time.captureDeltaTime = _prevCaptureDelta;
+            _ownedCaptureDelta = false;
         }
 
         public void Begin(Scenario scenario, int seed, Action<ScenarioRunReport> onComplete)
         {
             if (IsRunning)
             {
-                onComplete?.Invoke(new ScenarioRunReport
-                {
-                    runId = HarnessPaths.NewRunId(),
-                    ok = false,
-                    error = "A scenario is already running.",
-                    beats = Array.Empty<BeatReport>(),
-                    violations = Array.Empty<HeuristicViolation>(),
-                    imagePaths = Array.Empty<string>(),
-                    implicatedAssets = Array.Empty<string>(),
-                    console = Array.Empty<ConsoleEntry>()
-                });
+                onComplete?.Invoke(FailedReport("A scenario is already running."));
                 return;
             }
 
             _scenario = scenario;
             _seed = seed;
             _onComplete = onComplete;
-            StartCoroutine(RunCoroutine());
+            StartCoroutine(RunGuarded());
+        }
+
+        /// <summary>Unity drops a coroutine that throws, so turn exceptions into a failed report.</summary>
+        IEnumerator RunGuarded()
+        {
+            var run = RunCoroutine();
+            while (true)
+            {
+                bool more;
+                try
+                {
+                    more = run.MoveNext();
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogException(ex);
+                    var onComplete = _onComplete;
+                    Abort();
+                    onComplete?.Invoke(FailedReport("The scenario stopped on an exception: " + ex.Message));
+                    yield break;
+                }
+                if (!more) yield break;
+                yield return run.Current;
+            }
+        }
+
+        static ScenarioRunReport FailedReport(string error)
+        {
+            return new ScenarioRunReport
+            {
+                runId = HarnessPaths.NewRunId(),
+                ok = false,
+                error = error,
+                beats = Array.Empty<BeatReport>(),
+                violations = Array.Empty<HeuristicViolation>(),
+                imagePaths = Array.Empty<string>(),
+                implicatedAssets = Array.Empty<string>(),
+                console = ConsoleBuffer.Snapshot("Warning")
+            };
         }
 
         IEnumerator RunCoroutine()
@@ -125,11 +192,11 @@ namespace IndieAI.Harness
                             float dur = Mathf.Max(0f, beat.duration);
                             while (t < dur)
                             {
-                                float dt = Time.captureDeltaTime > 0 ? Time.captureDeltaTime : Time.deltaTime;
+                                yield return null;
+                                float dt = StepSeconds(Time.deltaTime);
                                 HarnessInput.Tick(dt);
                                 t += dt;
                                 elapsed += dt;
-                                yield return null;
                             }
                             break;
                         }
@@ -138,10 +205,10 @@ namespace IndieAI.Harness
                             int n = Mathf.Max(1, beat.frames);
                             for (int f = 0; f < n; f++)
                             {
-                                float dt = Time.captureDeltaTime > 0 ? Time.captureDeltaTime : Time.deltaTime;
+                                yield return null;
+                                float dt = StepSeconds(Time.deltaTime);
                                 HarnessInput.Tick(dt);
                                 elapsed += dt;
-                                yield return null;
                             }
                             break;
                         }
@@ -152,11 +219,21 @@ namespace IndieAI.Harness
                             float dur = Mathf.Max(0.016f, beat.duration);
                             while (t < dur)
                             {
-                                float dt = Time.captureDeltaTime > 0 ? Time.captureDeltaTime : Time.deltaTime;
+                                // Let the game see the press for a frame before counting it down,
+                                // or GetButtonDown is cleared before any Update can read it.
+                                yield return null;
+                                float dt = StepSeconds(Time.deltaTime);
                                 HarnessInput.Tick(dt);
                                 t += dt;
                                 elapsed += dt;
+                            }
+                            HarnessInput.Release(beat.action);
+                            // Two presses of the same action need a frame in between with it up.
+                            if (i + 1 < beats.Count && beats[i + 1].type == ScenarioBeatType.Input
+                                && beats[i + 1].action == beat.action)
+                            {
                                 yield return null;
+                                elapsed += StepSeconds(Time.deltaTime);
                             }
                             br.detail = $"input:{beat.action} x{beat.duration:F2}s";
                             break;
@@ -212,11 +289,7 @@ namespace IndieAI.Harness
             }
 
         Finish:
-            if (_ownedCaptureDelta)
-            {
-                Time.captureDeltaTime = _prevCaptureDelta;
-                _ownedCaptureDelta = false;
-            }
+            RestoreTime();
             HarnessInput.Clear();
 
             var finished = DateTime.UtcNow;

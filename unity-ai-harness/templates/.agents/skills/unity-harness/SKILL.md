@@ -16,7 +16,7 @@ Any visual, gameplay, animation, UI, or compile-adjacent bug in a Unity project 
 3. `unity_list_scenarios` / `unity_run_scenario` with default **`includeImages: on-failure`** — reproduce with a seed.
 4. Read **violations + consoleErrors + metrics** first; images are attached only when `imagesAttached > 0`.
 5. Edit **C# / ScriptableObjects / JSON only** (never raw scene YAML GUIDs).
-6. `unity_refresh` — land the edit and surface compile errors.
+6. `unity_refresh` — land the edit and surface compile errors. It stops Play mode first.
 7. Re-run the **same** scenario + seed.
 8. `unity_compare_baseline` with default **`includeImages: on-failure`** before declaring fixed.
 
@@ -35,14 +35,14 @@ Green compile ≠ fixed. No accept without a re-run.
 - `unity_capture` — one frame; add `includeImages: always` to see it and `responseDetail: full` for probes
 - `unity_scene_dump` — state without pixels
 - `unity_console` — filter Warning/Error
-- `unity_input` — poke the live session
-- `unity_compare_baseline` — SSIM/pHash accept-reject
+- `unity_input` — hold an action in the live session for `duration` seconds
+- `unity_compare_baseline` — accept or reject; `changedPercent` over `maxChangedPercent` means something visibly changed, even when SSIM is high
 
 ## Host project setup
 
 - UPM: `com.indieai.harness` from `unity-ai-harness/package`
 - Window → IndieAI → AI Harness (port 8787)
-- Enter Play Mode Options: disable Reload Domain
+- Enter Play Mode Options: disable Reload Domain (optional, makes runs start faster)
 - Tag important actors with `HarnessProbe`
 - Create scenarios via Assets → Create → IndieAI → Harness Scenario
 - Poll scripted input from gameplay code via `IndieAI.Harness.HarnessInput`

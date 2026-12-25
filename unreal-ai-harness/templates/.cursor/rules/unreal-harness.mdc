@@ -32,7 +32,7 @@ When this Unreal project has the AIHarness plugin and MCP server connected (port
 | `unreal_log` | Saved/Logs tail |
 | `unreal_console` | Execute console / cheat / `ce` commands |
 | `unreal_refresh` | Reload Python (+ optional Live Coding) |
-| `unreal_compare_baseline` | SSIM / pHash accept-reject |
+| `unreal_compare_baseline` | SSIM / pHash / changedPercent accept-reject |
 
 ## Conventions
 

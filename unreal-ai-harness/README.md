@@ -68,6 +68,7 @@ Env:
 | `UNREAL_HARNESS_HOST` | `127.0.0.1` | Bridge host |
 | `UNREAL_HARNESS_IMAGE_WIDTH` | `768` | Downscale width |
 | `UNREAL_HARNESS_SSIM_THRESHOLD` | `0.95` | Baseline pass threshold |
+| `UNREAL_HARNESS_MAX_CHANGED_PERCENT` | `0.1` | Baseline fails when more than this share of the picture (in percent) visibly changed |
 
 Offline verify (no Unreal required):
 
@@ -88,7 +89,7 @@ npm run test:e2e
 | `unreal_log` | Saved/Logs tail |
 | `unreal_console` | Execute console / cheat / `ce` |
 | `unreal_refresh` | Reload Python (+ optional Live Coding) |
-| `unreal_compare_baseline` | SSIM + pHash vs baselines |
+| `unreal_compare_baseline` | SSIM, pHash and `changedPercent` vs baselines |
 
 ### Token optimization (MCP v0.2)
 

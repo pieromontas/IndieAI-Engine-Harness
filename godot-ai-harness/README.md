@@ -71,6 +71,7 @@ Env:
 | `GODOT_HARNESS_HOST` | `127.0.0.1` | Bridge host |
 | `GODOT_HARNESS_IMAGE_WIDTH` | `768` | Downscale width |
 | `GODOT_HARNESS_SSIM_THRESHOLD` | `0.95` | Baseline pass threshold |
+| `GODOT_HARNESS_MAX_CHANGED_PERCENT` | `0.1` | Baseline fails when more than this share of the picture (in percent) visibly changed |
 
 Offline verify (no Godot required):
 
@@ -102,7 +103,7 @@ npm run test:e2e
 | `godot_set_pose` | `set_pose` | Teleport / set yaw for proof angles |
 | `godot_anim_dump` | `anim_dump` | List clips + current state (AnimationTree-aware) |
 | `godot_anim_play` | `anim_play` | Force-play clip (bypasses AnimationTree) |
-| `godot_compare_baseline` | `compare_baseline` | SSIM + pHash in Node |
+| `godot_compare_baseline` | `compare_baseline` | SSIM, pHash and `changedPercent`, in Node |
 
 ### Placement
 

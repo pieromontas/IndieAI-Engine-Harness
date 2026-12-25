@@ -12,13 +12,12 @@ namespace IndieAI.Harness
         const int Capacity = 500;
         static readonly object Gate = new object();
         static readonly List<ConsoleEntry> Entries = new List<ConsoleEntry>(Capacity);
-        static bool _subscribed;
 
         public static void EnsureSubscribed()
         {
-            if (_subscribed) return;
+            // Unity drops this subscription when Play mode ends, so a "done once" flag would lie.
+            Application.logMessageReceivedThreaded -= OnLog;
             Application.logMessageReceivedThreaded += OnLog;
-            _subscribed = true;
         }
 
         public static void Clear()

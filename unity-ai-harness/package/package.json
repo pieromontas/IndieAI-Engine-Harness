@@ -1,6 +1,6 @@
 {
   "name": "com.indieai.harness",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "displayName": "Unity AI Harness",
   "description": "Live Editor bridge for AI agents: screenshots, scene state, console, scenarios, and scripted input over TCP.",
   "unity": "2021.3",

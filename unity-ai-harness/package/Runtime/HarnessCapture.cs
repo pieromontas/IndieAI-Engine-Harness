@@ -61,7 +61,8 @@ namespace IndieAI.Harness
                 cam.targetTexture = rt;
                 cam.Render();
                 RenderTexture.active = rt;
-                tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                // No alpha: 2D cameras clear to alpha 0, which would make the background transparent.
+                tex = new Texture2D(w, h, TextureFormat.RGB24, false);
                 tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
                 tex.Apply();
                 pixels = tex.GetPixels32();
@@ -127,16 +128,29 @@ namespace IndieAI.Harness
             };
         }
 
+        /// <summary>The active camera with this GameObject name, or null.</summary>
+        public static Camera FindCamera(string cameraName)
+        {
+            foreach (var c in UnityEngine.Object.FindObjectsOfType<Camera>())
+                if (c != null && c.name == cameraName)
+                    return c;
+            return null;
+        }
+
+        public static string CameraNames()
+        {
+            var names = new List<string>();
+            foreach (var c in UnityEngine.Object.FindObjectsOfType<Camera>())
+                names.Add("'" + c.name + "'");
+            return names.Count > 0 ? string.Join(", ", names) : "none";
+        }
+
         static Camera ResolveCamera(string cameraName)
         {
             if (!string.IsNullOrEmpty(cameraName))
             {
-                var all = UnityEngine.Object.FindObjectsOfType<Camera>();
-                foreach (var c in all)
-                {
-                    if (c != null && c.name == cameraName)
-                        return c;
-                }
+                var named = FindCamera(cameraName);
+                if (named != null) return named;
             }
             if (Camera.main != null) return Camera.main;
             return UnityEngine.Object.FindObjectOfType<Camera>();

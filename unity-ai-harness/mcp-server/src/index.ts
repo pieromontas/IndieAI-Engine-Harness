@@ -5,7 +5,7 @@ import { z } from "zod";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { UnityClient } from "./unityClient.js";
-import { compareImages } from "./image.js";
+import { compareImages } from "./compare.js";
 import {
   compareImagePaths,
   compactCapturePayload,
@@ -119,11 +119,11 @@ server.tool(
 
 server.tool(
   "unity_refresh",
-  "Trigger AssetDatabase.Refresh(), wait for script compile, and return compile errors. Call after editing C# files.",
+  "Import changed files, wait for script compilation and reload, and return compile errors. Stops Play mode first. Call after editing C# files.",
   {},
   async () => {
     try {
-      const result = await client.call("refresh", {}, 130_000);
+      const result = await client.callAcrossReload("refresh", {}, 300_000);
       return textResult(JSON.stringify(result, null, 2));
     } catch (err) {
       return errorResult(err);
@@ -220,7 +220,7 @@ server.tool(
       const params: Record<string, unknown> = { scenario };
       if (seed !== undefined) params.seed = seed;
 
-      const result = await client.call<{
+      const result = await client.callAcrossReload<{
         runId: string;
         ok: boolean;
         error?: string;
@@ -279,7 +279,7 @@ server.tool(
 
 server.tool(
   "unity_compare_baseline",
-  "Compare a candidate capture PNG against a named baseline using SSIM + perceptual hash. Optionally save the candidate as the new baseline.",
+  "Compare a candidate capture PNG against a named baseline using SSIM + perceptual hash + the share of the picture that visibly changed (changedPercent). Optionally save the candidate as the new baseline.",
   {
     baseline: z
       .string()
@@ -290,9 +290,17 @@ server.tool(
       .optional()
       .describe("If true, copy candidate over the baseline after resolving paths."),
     ssimThreshold: z.number().min(0).max(1).optional().describe("Default 0.95."),
+    maxChangedPercent: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe(
+        "Fail when more than this share of the picture visibly changed. Default 0.1. For scenes with particles or other random motion, raise it and lower ssimThreshold.",
+      ),
     includeImages: includeImagesZ,
   },
-  async ({ baseline, candidate, save, ssimThreshold, includeImages }) => {
+  async ({ baseline, candidate, save, ssimThreshold, maxChangedPercent, includeImages }) => {
     try {
       const imgMode = resolveIncludeImages(includeImages as IncludeImagesMode | undefined);
 
@@ -310,42 +318,32 @@ server.tool(
       const baselinePath = resolved.baselinePath;
       const candidatePath = resolved.candidatePath || candidate;
 
+      // The bridge does not say so when a missing candidate could not be saved.
+      try {
+        await fs.access(candidatePath);
+      } catch {
+        return errorResult(new Error(`Candidate image not found: ${candidatePath}`));
+      }
+
       try {
         await fs.access(baselinePath);
       } catch {
-        if (save) {
-          return textResult(
-            JSON.stringify(
-              {
-                baselinePath,
-                candidatePath,
-                saved: true,
-                passed: true,
-                message: "No prior baseline; candidate saved as new baseline.",
-              },
-              null,
-              2,
-            ),
-          );
-        }
         return errorResult(
           new Error(
-            `Baseline not found at ${baselinePath}. Re-run with save:true to create one.`,
+            `Baseline not found at ${baselinePath}. ${save ? "The Editor could not save the candidate there." : "Re-run with save:true to create one."}`,
           ),
         );
       }
 
-      await fs.access(candidatePath);
       const diffPath = path.join(
         path.dirname(candidatePath),
         `diff_vs_${baseline}.png`,
       );
 
-      const cmp = await compareImages(baselinePath, candidatePath, diffPath);
-      if (ssimThreshold !== undefined) {
-        cmp.ssimThreshold = ssimThreshold;
-        cmp.passed = cmp.ssim >= ssimThreshold && cmp.phashDistance <= 10;
-      }
+      const cmp = await compareImages(baselinePath, candidatePath, diffPath, {
+        ssimThreshold,
+        maxChangedPercent,
+      });
 
       const imagePaths = compareImagePaths(
         cmp.passed,

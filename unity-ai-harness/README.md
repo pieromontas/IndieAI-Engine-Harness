@@ -36,7 +36,7 @@ https://github.com/pieromontas/IndieAI-Engine-Harness.git?path=unity-ai-harness/
 
 Package name: `com.indieai.harness` (Unity 2021.3+).
 
-### 2. Enter Play Mode Options (important)
+### 2. Enter Play Mode Options (recommended)
 
 **Edit → Project Settings → Editor → Enter Play Mode Options**
 
@@ -44,7 +44,7 @@ Package name: `com.indieai.harness` (Unity 2021.3+).
 - **Disable Reload Domain**
 - (Recommended) Disable Reload Scene
 
-Without this, each Play mode entry domain-reloads and deferred scenario callbacks are lost / slow (10–30s).
+Scenarios also work with the default settings, but then Unity reloads all scripts each time it enters Play mode, which can take 10–30s in a large project.
 
 ### 3. Tag actors + create a scenario
 
@@ -98,8 +98,11 @@ Env:
 | `UNITY_HARNESS_HOST` | `127.0.0.1` | Bridge host |
 | `UNITY_HARNESS_IMAGE_WIDTH` | `768` | Downscale width sent to the model |
 | `UNITY_HARNESS_SSIM_THRESHOLD` | `0.95` | Baseline pass threshold |
+| `UNITY_HARNESS_MAX_CHANGED_PERCENT` | `0.1` | Baseline fails when more than this share of the picture (in percent) visibly changed |
 
-Port override in Editor: **Window → IndieAI → AI Harness** or `EditorPrefs` key `IndieAI.Harness.Port`.
+You can also set the port in **Window → IndieAI → AI Harness** (`EditorPrefs` key `IndieAI.Harness.Port`). That setting is shared by all your Unity projects, and `UNITY_HARNESS_PORT` wins over it.
+
+A port serves one Editor. With two Unity projects open, the second logs `Failed to bind port`; start it with a different `UNITY_HARNESS_PORT` and give its MCP server the same value.
 
 Smoke-test the TCP client (Unity may be closed):
 
@@ -118,9 +121,9 @@ npm run smoke
 | `unity_list_scenarios` | Discover Scenario assets |
 | `unity_scene_dump` | Hierarchy / probes, no pixels |
 | `unity_console` | Log buffer |
-| `unity_input` | Queue scripted input |
-| `unity_refresh` | `AssetDatabase.Refresh` + compile wait |
-| `unity_compare_baseline` | SSIM + pHash vs `AIHarness/baselines/` |
+| `unity_input` | Hold a scripted input for a given time |
+| `unity_refresh` | Stops Play mode, imports changes, waits for compilation, returns compile errors |
+| `unity_compare_baseline` | SSIM, pHash and `changedPercent` vs `AIHarness/baselines/` |
 
 ### Token optimization (MCP v0.2)
 
@@ -174,6 +177,9 @@ Agent:
 
 - Needs a **live Editor with GPU** — not `-batchmode -nographics`.
 - Agents should not edit scene/prefab YAML by hand.
+- Captures render one camera, so **Screen Space - Overlay** canvases and UI Toolkit panels do not appear in the PNG. Use a Screen Space - Camera canvas for UI you want checked.
+- A scenario leaves Play mode running. With `sceneName` empty, the next run starts from wherever the last one ended; set `sceneName` for a clean start every time.
+- While the harness uses Play mode it turns on Run In Background, so the game keeps going when Unity is not focused. The setting goes back when Play mode ends.
 - Heuristics catch black screens, magenta shaders, NaNs, below-floor, off-screen critical probes, UI overlap, and slow frames; aesthetics still need a human/VLM look at escalated images.
 
 ## Layout

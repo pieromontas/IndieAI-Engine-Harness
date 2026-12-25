@@ -154,6 +154,17 @@ namespace IndieAI.Harness
         public bool hasErrors;
         public string[] errors;
         public float waitSeconds;
+        public bool stoppedPlay;
+        public bool scriptsReloaded;
+    }
+
+    /// <summary>Answer to "job_result": what became of an earlier request.</summary>
+    [Serializable]
+    public class JobResult
+    {
+        public string state; // "running", "done" or "unknown"
+        public string responseJson; // the BridgeResponse, once done
+        public string session; // identifies this run of the Editor
     }
 
     [Serializable]
@@ -238,7 +249,24 @@ namespace IndieAI.Harness
         public static string Escape(string s)
         {
             if (s == null) return "";
-            return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t");
+            var sb = new System.Text.StringBuilder(s.Length + 16);
+            foreach (char c in s)
+            {
+                switch (c)
+                {
+                    case '\\': sb.Append("\\\\"); break;
+                    case '"': sb.Append("\\\""); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    default:
+                        // Other control characters (such as ANSI colour codes) are not valid JSON.
+                        if (c < ' ') sb.Append("\\u").Append(((int)c).ToString("x4"));
+                        else sb.Append(c);
+                        break;
+                }
+            }
+            return sb.ToString();
         }
 
         public static string WrapArray<T>(IList<T> items, Func<T, string> serializeOne)

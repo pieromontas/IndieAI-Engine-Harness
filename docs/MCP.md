@@ -19,6 +19,7 @@ Shared image / baseline env (all engines):
 | --- | --- | --- |
 | `*_HARNESS_IMAGE_WIDTH` | `768` | Downscale width for captures sent to the model |
 | `*_HARNESS_SSIM_THRESHOLD` | `0.95` | Baseline compare pass threshold |
+| `*_HARNESS_MAX_CHANGED_PERCENT` | `0.1` | Baseline fails when more than this share of the picture (in percent) visibly changed |
 | `HARNESS_INCLUDE_IMAGES` | `on-failure` | When PNGs are embedded: `never`, `on-failure`, `final-only`, `always` |
 | `HARNESS_RESPONSE_DETAIL` | `summary` | `summary` leaves out probe actors and raw console; `full` returns everything |
 | `HARNESS_MAX_IMAGES` | `3` | Most images embedded in one response |
@@ -126,9 +127,9 @@ Reload Antigravity / restart MCP after edits.
 | `unity_list_scenarios` | List Harness Scenario assets |
 | `unity_scene_dump` | Hierarchy / probes without pixels |
 | `unity_console` | Editor log ring buffer |
-| `unity_input` | Queue scripted input for Play mode |
-| `unity_refresh` | AssetDatabase refresh + compile wait |
-| `unity_compare_baseline` | SSIM + perceptual hash vs `AIHarness/baselines/` |
+| `unity_input` | Hold a scripted input for a given time in Play mode |
+| `unity_refresh` | Stops Play mode, imports changes, waits for compilation, returns compile errors |
+| `unity_compare_baseline` | SSIM, perceptual hash and `changedPercent` vs `AIHarness/baselines/` |
 
 ---
 
@@ -144,7 +145,7 @@ Reload Antigravity / restart MCP after edits.
 | `unreal_log` | Saved/Logs tail |
 | `unreal_console` | Execute console / cheat commands |
 | `unreal_refresh` | Reload Python harness module |
-| `unreal_compare_baseline` | SSIM + pHash vs baselines |
+| `unreal_compare_baseline` | SSIM, pHash and `changedPercent` vs baselines |
 
 ---
 
@@ -171,7 +172,7 @@ Reload Antigravity / restart MCP after edits.
 | `godot_list_assets` | `list_assets` | Local kit meshes under `res://assets` |
 | `godot_place_asset` | `place_asset` | Instance GLB/scene into edited scene |
 | `godot_set_node_props` | `set_node_props` | Tune node exports (one property per call) |
-| `godot_compare_baseline` | `compare_baseline` | SSIM + pHash (computed in Node) |
+| `godot_compare_baseline` | `compare_baseline` | SSIM, pHash and `changedPercent` (computed in Node) |
 
 During **Play**, the editor proxies capture/input to runtime port **8790**.
 

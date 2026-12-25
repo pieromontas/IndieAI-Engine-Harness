@@ -31,9 +31,9 @@ When this Unity project has the IndieAI Harness package and MCP server connected
 | `unity_scene_dump` | Hierarchy / probes without pixels |
 | `unity_console` | Warnings / errors |
 | `unity_input` | Scripted input while playing |
-| `unity_refresh` | AssetDatabase.Refresh + compile wait |
-| `unity_compare_baseline` | SSIM / pHash accept-reject |
+| `unity_refresh` | Stop Play mode, import, compile, return errors |
+| `unity_compare_baseline` | SSIM / pHash / changedPercent accept-reject |
 
 ## Setup reminder
 
-Project Settings → Editor → Enter Play Mode Options → **disable Reload Domain** (and ideally Reload Scene) so scenario runs stay fast and deferred callbacks survive Play mode entry.
+Project Settings → Editor → Enter Play Mode Options → **disable Reload Domain** (and ideally Reload Scene) so scenario runs start fast. Runs also work without this.

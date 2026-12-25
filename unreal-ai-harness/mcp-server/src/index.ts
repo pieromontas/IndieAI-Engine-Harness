@@ -5,7 +5,7 @@ import { z } from "zod";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { UnrealClient } from "./unrealClient.js";
-import { compareImages } from "./image.js";
+import { compareImages } from "./compare.js";
 import {
   compareImagePaths,
   compactCapturePayload,
@@ -268,15 +268,23 @@ server.tool(
 
 server.tool(
   "unreal_compare_baseline",
-  "Compare a candidate PNG against AIHarness/baselines/<name>.png using SSIM + pHash.",
+  "Compare a candidate PNG against AIHarness/baselines/<name>.png using SSIM + pHash + the share of the picture that visibly changed (changedPercent).",
   {
     baseline: z.string().describe("Baseline name."),
     candidate: z.string().describe("Absolute path to candidate PNG."),
     save: z.boolean().optional().describe("Copy candidate over baseline."),
     ssimThreshold: z.number().min(0).max(1).optional(),
+    maxChangedPercent: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe(
+        "Fail when more than this share of the picture visibly changed. Default 0.1. For scenes with particles or other random motion, raise it and lower ssimThreshold.",
+      ),
     includeImages: includeImagesZ,
   },
-  async ({ baseline, candidate, save, ssimThreshold, includeImages }) => {
+  async ({ baseline, candidate, save, ssimThreshold, maxChangedPercent, includeImages }) => {
     try {
       const imgMode = resolveIncludeImages(includeImages as IncludeImagesMode | undefined);
 
@@ -294,36 +302,26 @@ server.tool(
       const baselinePath = resolved.baselinePath;
       const candidatePath = resolved.candidatePath || candidate;
 
+      // The bridge does not say so when a missing candidate could not be saved.
+      try {
+        await fs.access(candidatePath);
+      } catch {
+        return errorResult(new Error(`Candidate image not found: ${candidatePath}`));
+      }
+
       try {
         await fs.access(baselinePath);
       } catch {
-        if (save) {
-          return textResult(
-            JSON.stringify(
-              {
-                baselinePath,
-                candidatePath,
-                saved: true,
-                passed: true,
-                message: "No prior baseline; candidate saved as new baseline.",
-              },
-              null,
-              2,
-            ),
-          );
-        }
         return errorResult(
-          new Error(`Baseline not found at ${baselinePath}. Re-run with save:true to create one.`),
+          new Error(`Baseline not found at ${baselinePath}. ${save ? "The Editor could not save the candidate there." : "Re-run with save:true to create one."}`),
         );
       }
 
-      await fs.access(candidatePath);
       const diffPath = path.join(path.dirname(candidatePath), `diff_vs_${baseline}.png`);
-      const cmp = await compareImages(baselinePath, candidatePath, diffPath);
-      if (ssimThreshold !== undefined) {
-        cmp.ssimThreshold = ssimThreshold;
-        cmp.passed = cmp.ssim >= ssimThreshold && cmp.phashDistance <= 10;
-      }
+      const cmp = await compareImages(baselinePath, candidatePath, diffPath, {
+        ssimThreshold,
+        maxChangedPercent,
+      });
 
       const imagePaths = compareImagePaths(
         cmp.passed,

@@ -24,6 +24,12 @@ namespace IndieAI.Harness.Editor
     {
         public const int DefaultPort = 8787;
 
+        // The port can stay busy for a moment after a reload. Give up soon, so an Editor with
+        // another project never grabs the port while the first one is reloading.
+        const double BindRetrySeconds = 10;
+        static double _bindRetryUntil;
+        static double _nextBindTry;
+
         static TcpListener _listener;
         static CancellationTokenSource _cts;
         static Thread _acceptThread;
@@ -55,11 +61,21 @@ namespace IndieAI.Harness.Editor
 
         static HarnessBridge()
         {
+            // Unity's background import processes load editor scripts too. One of them taking
+            // the port would swallow requests, because it never runs the editor update loop.
+            if (AssetDatabase.IsAssetImportWorkerProcess()) return;
+
             ConsoleBuffer.EnsureSubscribed();
             EditorApplication.update -= Pump;
             EditorApplication.update += Pump;
             EditorApplication.quitting -= Shutdown;
             EditorApplication.quitting += Shutdown;
+            // Close sockets cleanly so clients notice the reload at once and the port is free after it.
+            AssemblyReloadEvents.beforeAssemblyReload -= Shutdown;
+            AssemblyReloadEvents.beforeAssemblyReload += Shutdown;
+            HarnessRefresh.Initialize();
+            HarnessScenarioJob.Initialize();
+            _bindRetryUntil = EditorApplication.timeSinceStartup + BindRetrySeconds;
             Start();
         }
 
@@ -67,19 +83,20 @@ namespace IndieAI.Harness.Editor
         {
             if (IsListening) return;
 
-            Port = DefaultPort;
+            // EditorPrefs are shared by every project, so the variable set for this Editor wins.
+            Port = EditorPrefs.GetInt("IndieAI.Harness.Port", DefaultPort);
             var env = Environment.GetEnvironmentVariable("UNITY_HARNESS_PORT");
             if (!string.IsNullOrEmpty(env) && int.TryParse(env, out var p) && p > 0)
                 Port = p;
-
-            // Prefer EditorPrefs override
-            Port = EditorPrefs.GetInt("IndieAI.Harness.Port", Port);
 
             try
             {
                 _cts = new CancellationTokenSource();
                 _listener = new TcpListener(IPAddress.Loopback, Port);
-                _listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                // On Windows this option lets several processes listen on one port at once.
+                if (Application.platform != RuntimePlatform.WindowsEditor)
+                    _listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                KeepFromChildProcesses(_listener.Server);
                 _listener.Start();
                 IsListening = true;
                 LastError = "";
@@ -92,9 +109,28 @@ namespace IndieAI.Harness.Editor
             {
                 IsListening = false;
                 LastError = ex.Message;
-                Debug.LogWarning($"[AIHarness] Failed to bind port {Port}: {ex.Message}");
+                _nextBindTry = EditorApplication.timeSinceStartup + 0.5;
+                if (_nextBindTry > _bindRetryUntil)
+                    Debug.LogWarning($"[AIHarness] Failed to bind port {Port}: {ex.Message} Is another Unity Editor using it?");
             }
         }
+
+        /// <summary>
+        /// Windows hands open sockets to programs started from Unity, such as the code editor.
+        /// They would keep the port busy after a domain reload, until they are closed.
+        /// </summary>
+        static void KeepFromChildProcesses(Socket socket)
+        {
+#if UNITY_EDITOR_WIN
+            const uint HandleFlagInherit = 1;
+            SetHandleInformation(socket.Handle, HandleFlagInherit, 0);
+#endif
+        }
+
+#if UNITY_EDITOR_WIN
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
+#endif
 
         public static void Shutdown()
         {
@@ -127,6 +163,7 @@ namespace IndieAI.Harness.Editor
                 {
                     var tcp = _listener.AcceptTcpClient();
                     tcp.NoDelay = true;
+                    KeepFromChildProcesses(tcp.Client);
                     var conn = new ClientConn { Tcp = tcp, Stream = tcp.GetStream() };
                     lock (_clientsGate) _clients.Add(conn);
                     Task.Run(() => ReadLoop(conn, token), token);
@@ -253,6 +290,10 @@ namespace IndieAI.Harness.Editor
 
         static void Pump()
         {
+            if (!IsListening && _nextBindTry > 0 && _nextBindTry <= _bindRetryUntil
+                && EditorApplication.timeSinceStartup >= _nextBindTry)
+                Start();
+
             // Drain a bounded number of requests per editor tick
             int budget = 8;
             while (budget-- > 0 && _queue.TryDequeue(out var pending))
@@ -281,6 +322,9 @@ namespace IndieAI.Harness.Editor
                 if (response != null)
                     WriteResponse(pending.Client, response);
             }
+
+            HarnessRefresh.Tick();
+            HarnessScenarioJob.Tick();
         }
     }
 }
