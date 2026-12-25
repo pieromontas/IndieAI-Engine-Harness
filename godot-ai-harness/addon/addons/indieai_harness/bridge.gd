@@ -57,13 +57,12 @@ func get_last_error() -> String:
 
 func start() -> bool:
 	stop()
+	# Localhost only: the bridge has no authentication, so never fall back to "*".
 	var err := _server.listen(port, "127.0.0.1")
-	if err != OK:
-		err = _server.listen(port, "*")
 	if err != OK:
 		_last_error = "listen_failed_%d" % err
 		_listening = false
-		push_error("[AIHarness] Failed to listen on port %d (err=%d)" % [port, err])
+		push_error("[AIHarness] Failed to listen on 127.0.0.1:%d (%s). Is another editor or program using the port?" % [port, error_string(err)])
 		return false
 	_listening = true
 	_last_error = ""
@@ -135,7 +134,9 @@ func _extract_frames(c: Dictionary) -> void:
 	while buf.size() >= HEADER_SIZE:
 		var len := _read_u32be(buf, 0)
 		if len <= 0 or len > 16 * 1024 * 1024:
+			# Not a harness client (a web page can send HTTP here): drop the connection.
 			c["buffer"] = PackedByteArray()
+			c["peer"].disconnect_from_host()
 			return
 		if buf.size() < HEADER_SIZE + len:
 			break

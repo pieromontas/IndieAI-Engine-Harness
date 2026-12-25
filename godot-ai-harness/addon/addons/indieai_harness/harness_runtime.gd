@@ -106,7 +106,9 @@ func _extract(c: Dictionary) -> void:
 	while buf.size() >= HEADER_SIZE:
 		var length := (buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]
 		if length <= 0 or length > 16 * 1024 * 1024:
+			# Not a harness client (a web page can send HTTP here): drop the connection.
 			c["buffer"] = PackedByteArray()
+			c["peer"].disconnect_from_host()
 			return
 		if buf.size() < HEADER_SIZE + length:
 			break
