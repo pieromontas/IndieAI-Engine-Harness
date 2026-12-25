@@ -19,6 +19,11 @@ Shared image / baseline env (all engines):
 | --- | --- | --- |
 | `*_HARNESS_IMAGE_WIDTH` | `768` | Downscale width for captures sent to the model |
 | `*_HARNESS_SSIM_THRESHOLD` | `0.95` | Baseline compare pass threshold |
+| `HARNESS_INCLUDE_IMAGES` | `on-failure` | When PNGs are embedded: `never`, `on-failure`, `final-only`, `always` |
+| `HARNESS_RESPONSE_DETAIL` | `summary` | `summary` leaves out probe actors and raw console; `full` returns everything |
+| `HARNESS_MAX_IMAGES` | `3` | Most images embedded in one response |
+
+Passing runs embed no images by default. The capture, scenario and compare tools also take `includeImages`, and capture and scenario take `responseDetail`, to override this per call.
 
 Godot assets catalog (separate MCP):
 
@@ -116,8 +121,8 @@ Reload Antigravity / restart MCP after edits.
 | Tool | Purpose |
 | --- | --- |
 | `unity_status` | Connected? Playing? Compiling? Active scene? |
-| `unity_capture` | Screenshot + tagged probes + heuristics |
-| `unity_run_scenario` | Seeded ScriptableObject scenario → report + PNGs |
+| `unity_capture` | Screenshot + heuristics; probes with `responseDetail: full` |
+| `unity_run_scenario` | Seeded ScriptableObject scenario → report, PNGs on failure |
 | `unity_list_scenarios` | List Harness Scenario assets |
 | `unity_scene_dump` | Hierarchy / probes without pixels |
 | `unity_console` | Editor log ring buffer |
@@ -132,7 +137,7 @@ Reload Antigravity / restart MCP after edits.
 | Tool | Purpose |
 | --- | --- |
 | `unreal_status` | Connected? PIE active? Engine version? Level? |
-| `unreal_capture` | Viewport screenshot + probes + heuristics |
+| `unreal_capture` | Viewport screenshot + heuristics; probes with `responseDetail: full` |
 | `unreal_run_scenario` | JSON scenario under `AIHarness/scenarios/` |
 | `unreal_list_scenarios` | Discover scenario JSON files |
 | `unreal_scene_dump` | Actors / probes, no pixels |
@@ -150,12 +155,19 @@ Reload Antigravity / restart MCP after edits.
 | `godot_status` | `status` | connected, playing, version, scene, port |
 | `godot_console` | `console` | Harness log ring buffer |
 | `godot_refresh` | `refresh` | Filesystem scan / script reload |
-| `godot_capture` | `capture` | PNG + probes; Node adds pixel heuristics |
+| `godot_capture` | `capture` | PNG; probes with `responseDetail: full`; Node adds pixel heuristics |
 | `godot_scene_dump` | `scene_dump` | Probes and scene tree, no pixels |
 | `godot_list_scenarios` | `list_scenarios` | `AIHarness/scenarios/*.json` |
 | `godot_run_scenario` | `run_scenario` | Play + seeded beats; **stops Play when done** unless `keepPlaying: true` |
 | `godot_stop_play` | `stop_play` | Force-stop Editor Play mode |
 | `godot_input` | `input` | InputMap action / key while playing |
+| `godot_measure` | `measure` | AABB height / aspect / screen coverage of a node |
+| `godot_look_at` | `look_at` | Aim a Node3D at a target |
+| `godot_set_pose` | `set_pose` | Teleport or turn a Node3D |
+| `godot_anim_dump` | `anim_dump` | Clips and current animation state |
+| `godot_anim_play` | `anim_play` | Force-play a clip |
+| `godot_memory_get` | `memory_get` | Read `AIHarness/project.json` |
+| `godot_memory_set` | `memory_set` | Merge into `AIHarness/project.json` |
 | `godot_list_assets` | `list_assets` | Local kit meshes under `res://assets` |
 | `godot_place_asset` | `place_asset` | Instance GLB/scene into edited scene |
 | `godot_set_node_props` | `set_node_props` | Tune node exports (one property per call) |

@@ -12,18 +12,27 @@ Any visual, gameplay, animation, UI, or compile-adjacent bug in a Unity project 
 ## Required loop
 
 1. `unity_status` — confirm Editor is listening.
-2. `unity_list_scenarios` / `unity_run_scenario` — reproduce with a seed.
-3. Read returned images + violations + implicated assets.
-4. Edit **C# / ScriptableObjects / JSON only** (never raw scene YAML GUIDs).
-5. `unity_refresh` — land the edit and surface compile errors.
-6. Re-run the **same** scenario + seed.
-7. `unity_compare_baseline` (or compare violation lists / images) before declaring fixed.
+2. `unity_scene_dump` — probe state without pixels (cheap).
+3. `unity_list_scenarios` / `unity_run_scenario` with default **`includeImages: on-failure`** — reproduce with a seed.
+4. Read **violations + consoleErrors + metrics** first; images are attached only when `imagesAttached > 0`.
+5. Edit **C# / ScriptableObjects / JSON only** (never raw scene YAML GUIDs).
+6. `unity_refresh` — land the edit and surface compile errors.
+7. Re-run the **same** scenario + seed.
+8. `unity_compare_baseline` with default **`includeImages: on-failure`** before declaring fixed.
+
+The checks cannot see every visual bug (clipping, wrong pose, bad layout). If the bug is visual and the run reports no violations, re-run with `includeImages: final-only`, or `always` for several beats. Use `responseDetail: full` only when debugging.
 
 Green compile ≠ fixed. No accept without a re-run.
 
+## Token defaults (MCP v0.2)
+
+- `HARNESS_INCLUDE_IMAGES=on-failure` — skip PNGs when heuristics pass
+- `HARNESS_RESPONSE_DETAIL=summary` — omit actors, console and beat timing (console errors are still reported)
+- `unity_console` with `limit: 20` — avoid log dumps
+
 ## Tool cheat sheet
 
-- `unity_capture` — one frame + probes
+- `unity_capture` — one frame; add `includeImages: always` to see it and `responseDetail: full` for probes
 - `unity_scene_dump` — state without pixels
 - `unity_console` — filter Warning/Error
 - `unity_input` — poke the live session

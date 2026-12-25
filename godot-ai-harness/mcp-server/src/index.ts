@@ -35,13 +35,13 @@ const includeImagesZ = z
   .enum(["never", "on-failure", "final-only", "always"])
   .optional()
   .describe(
-    "When to embed PNGs. Default on-failure (HARNESS_INCLUDE_IMAGES env). Use always for visual polish.",
+    "When to embed PNGs. Default on-failure (HARNESS_INCLUDE_IMAGES env). final-only embeds the last capture, pass or fail. Use always for visual polish.",
   );
 
 const responseDetailZ = z
   .enum(["summary", "full"])
   .optional()
-  .describe("summary trims actors/console/beats; full report stays on disk at reportPath.");
+  .describe("summary omits probe actors, raw console and beat timing, but keeps console error counts and messages. full returns everything the engine sent; scenarios have no probe actors, use scene_dump or capture for those. Pixel-check results exist only in this response, not in the file at reportPath.");
 
 function textResult(text: string, extra: ContentBlock[] = []) {
   return { content: [{ type: "text" as const, text }, ...extra] };
@@ -58,10 +58,15 @@ function errorResult(err: unknown) {
 async function attachImages(
   paths: string[],
   mode: IncludeImagesMode,
-  opts: { violations?: Array<{ severity?: string }>; ok?: boolean; passed?: boolean },
+  opts: {
+    violations?: Array<{ severity?: string }>;
+    ok?: boolean;
+    passed?: boolean;
+    beats?: unknown;
+  },
 ): Promise<ContentBlock[]> {
   const attach = shouldAttachImages(mode, opts);
-  const selected = selectImagePaths(paths, mode, attach, defaultMaxImages());
+  const selected = selectImagePaths(paths, mode, attach, defaultMaxImages(), opts.beats);
   return imagesFromPaths(selected);
 }
 
@@ -119,7 +124,7 @@ server.tool(
 
 server.tool(
   "godot_capture",
-  "Capture a screenshot (Play runtime viewport or editor 3D viewport) plus HarnessProbe dump and heuristics.",
+  "Capture a screenshot (Play runtime viewport or editor 3D viewport) plus HarnessProbe dump and heuristics. By default the image is embedded only when there are violations, and probe state is left out: use includeImages: always and responseDetail: full to get them.",
   {
     width: z.number().int().positive().optional(),
     height: z.number().int().positive().optional(),
@@ -193,7 +198,7 @@ server.tool(
 
 server.tool(
   "godot_run_scenario",
-  "Enter Play if needed, run a seeded JSON scenario, return report + images. Check passed/verdict/checks — ok alone is not visual proof. Script errors in the game fail the run; seedApplied must be 'startup' for a reproducible run. Stops Play when finished unless keepPlaying is true.",
+  "Enter Play if needed, run a seeded JSON scenario, return the report. Images are embedded only on failure unless includeImages is set. Check passed/verdict/checks — ok alone is not visual proof. Script errors in the game fail the run; seedApplied must be 'startup' for a reproducible run. Stops Play when finished unless keepPlaying is true.",
   {
     scenario: z.string().describe("Scenario id (filename stem or id field)."),
     seed: z.number().int().optional(),
@@ -236,6 +241,7 @@ server.tool(
       const images = await attachImages(result.imagePaths ?? [], imgMode, {
         violations: result.violations ?? [],
         ok: result.ok,
+        beats: result.beats,
         passed: result.passed,
       });
 

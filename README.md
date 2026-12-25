@@ -27,7 +27,7 @@ Cursor / Antigravity / Claude Desktop
 Typical agent loop:
 
 1. `*_status` — editor connected? playing?
-2. `*_run_scenario` or `*_capture` — get images + probe JSON + heuristics
+2. `*_run_scenario` or `*_capture` — get a report with violations and metrics, plus images on failure
 3. Edit game code (not scene YAML by hand)
 4. `*_refresh` — recompile / reload scripts
 5. Re-run same seed → `*_compare_baseline` before declaring done
@@ -84,10 +84,10 @@ Each engine folder also has `templates/` with ready-made `.cursor/mcp.json`, Ant
 
 ## Offline testing
 
-Each MCP server includes fake-bridge e2e tests — no live editor required:
+The Unreal and Godot MCP servers include fake-bridge e2e tests — no live editor required:
 
 ```bash
-cd unity-ai-harness/mcp-server && npm run test:e2e   # or npm run smoke
+cd unity-ai-harness/mcp-server && npm run smoke   # connection check only, no fake bridge yet
 cd unreal-ai-harness/mcp-server && npm run test:e2e
 cd godot-ai-harness/mcp-server && npm run test:e2e
 ```
@@ -113,4 +113,4 @@ IndieAI-Engine-Harness/
 
 ## Related
 
-This repo was extracted from the [IndieAIDev](https://github.com/pieromontas/IndieAIDev) monorepo (browser game + harness experiments). Game code stays there; harness plugins live here for public reuse.
+This repo was extracted from the private IndieAIDev monorepo (browser game + harness experiments). Game code stays there; harness plugins live here for public reuse.

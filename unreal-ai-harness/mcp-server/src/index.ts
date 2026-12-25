@@ -5,20 +5,43 @@ import { z } from "zod";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { UnrealClient } from "./unrealClient.js";
-import { analyzePixels, compareImages, loadAndDownscale } from "./image.js";
-
-type ContentBlock =
-  | { type: "text"; text: string }
-  | { type: "image"; data: string; mimeType: string };
-
-type Violation = { severity?: string; code?: string; message?: string };
+import { compareImages } from "./image.js";
+import {
+  compareImagePaths,
+  compactCapturePayload,
+  compactScenarioPayload,
+  defaultMaxImages,
+  enrichWithPixelHeuristics,
+  formatJson,
+  imagesFromPaths,
+  resolveIncludeImages,
+  resolveResponseDetail,
+  selectImagePaths,
+  shouldAttachImages,
+  trimConsole,
+  type IncludeImagesMode,
+  type ResponseDetail,
+} from "./response.js";
+import type { ContentBlock } from "./types.js";
 
 const client = new UnrealClient();
 
 const server = new McpServer({
   name: "unreal-ai-harness",
-  version: "0.1.0",
+  version: "0.2.0",
 });
+
+const includeImagesZ = z
+  .enum(["never", "on-failure", "final-only", "always"])
+  .optional()
+  .describe(
+    "When to embed PNGs. Default on-failure (HARNESS_INCLUDE_IMAGES env). final-only embeds the last capture, pass or fail. Use always for visual polish.",
+  );
+
+const responseDetailZ = z
+  .enum(["summary", "full"])
+  .optional()
+  .describe("summary omits probe actors, raw console and beat timing, but keeps console error counts and messages. full returns everything the engine sent; scenarios have no probe actors, use scene_dump or capture for those. Pixel-check results exist only in this response, not in the file at reportPath.");
 
 function textResult(text: string, extra: ContentBlock[] = []) {
   return { content: [{ type: "text" as const, text }, ...extra] };
@@ -32,43 +55,19 @@ function errorResult(err: unknown) {
   };
 }
 
-async function imagesFromPaths(paths: string[]): Promise<ContentBlock[]> {
-  const blocks: ContentBlock[] = [];
-  for (const p of paths.filter(Boolean).slice(0, 6)) {
-    const img = await loadAndDownscale(p);
-    if (!img) continue;
-    blocks.push({ type: "image", data: img.base64, mimeType: "image/png" });
-  }
-  return blocks;
-}
-
-async function enrichWithPixelHeuristics<T extends {
-  imagePath?: string;
-  imagePaths?: string[];
-  violations?: Violation[];
-  metrics?: Record<string, unknown>;
-  finalMetrics?: Record<string, unknown> | null;
-}>(result: T): Promise<T> {
-  const paths = [
-    ...(result.imagePaths ?? []),
-    ...(result.imagePath ? [result.imagePath] : []),
-  ].filter(Boolean);
-
-  const allViolations = [...(result.violations ?? [])];
-  let lastMetrics: Record<string, unknown> | null = null;
-
-  for (const p of paths.slice(0, 3)) {
-    const { metrics, violations } = await analyzePixels(p);
-    lastMetrics = { ...(result.metrics ?? result.finalMetrics ?? {}), ...metrics };
-    allViolations.push(...violations);
-  }
-
-  return {
-    ...result,
-    violations: allViolations,
-    metrics: lastMetrics ?? result.metrics,
-    finalMetrics: lastMetrics ?? result.finalMetrics,
-  };
+async function attachImages(
+  paths: string[],
+  mode: IncludeImagesMode,
+  opts: {
+    violations?: Array<{ severity?: string }>;
+    ok?: boolean;
+    passed?: boolean;
+    beats?: unknown;
+  },
+): Promise<ContentBlock[]> {
+  const attach = shouldAttachImages(mode, opts);
+  const selected = selectImagePaths(paths, mode, attach, defaultMaxImages(), opts.beats);
+  return imagesFromPaths(selected);
 }
 
 server.tool(
@@ -94,14 +93,15 @@ server.tool(
       .optional()
       .describe("Minimum severity. Default Warning."),
     since: z.number().optional().describe("Unix timestamp (seconds)."),
+    limit: z.number().int().positive().optional().describe("Max entries. Default 20."),
   },
-  async ({ severity, since }) => {
+  async ({ severity, since, limit }) => {
     try {
       const result = await client.call("log", {
         severity: severity ?? "Warning",
         since: since ?? 0,
       });
-      return textResult(JSON.stringify(result, null, 2));
+      return textResult(JSON.stringify(trimConsole(result, limit ?? 20), null, 2));
     } catch (err) {
       return errorResult(err);
     }
@@ -145,18 +145,23 @@ server.tool(
 
 server.tool(
   "unreal_capture",
-  "Capture a screenshot via SceneCapture2D plus HarnessProbe actor dump and heuristics.",
+  "Capture a screenshot via SceneCapture2D plus HarnessProbe actor dump and heuristics. By default the image is embedded only when there are violations, and probe state is left out: use includeImages: always and responseDetail: full to get them. consoleErrors comes from the recent console, so entries can predate this capture.",
   {
     width: z.number().int().positive().optional(),
     height: z.number().int().positive().optional(),
     camera: z.string().optional().describe("Camera actor label/name."),
+    includeImages: includeImagesZ,
+    responseDetail: responseDetailZ,
   },
-  async ({ width, height, camera }) => {
+  async ({ width, height, camera, includeImages, responseDetail }) => {
     try {
+      const imgMode = resolveIncludeImages(includeImages as IncludeImagesMode | undefined);
+      const detail = resolveResponseDetail(responseDetail as ResponseDetail | undefined);
+
       let result = await client.call<{
         runId: string;
         imagePath: string;
-        violations?: Violation[];
+        violations?: Array<{ severity?: string; code?: string; message?: string }>;
         metrics?: Record<string, unknown>;
         actors?: unknown;
         console?: unknown;
@@ -167,8 +172,17 @@ server.tool(
       });
 
       result = await enrichWithPixelHeuristics(result);
-      const images = await imagesFromPaths([result.imagePath]);
-      return textResult(JSON.stringify(result, null, 2), images);
+
+      const images = await attachImages([result.imagePath], imgMode, {
+        violations: result.violations ?? [],
+      });
+
+      const payload = compactCapturePayload(
+        { ...result, imagesAttached: images.length },
+        detail,
+      );
+
+      return textResult(formatJson(payload, detail), images);
     } catch (err) {
       return errorResult(err);
     }
@@ -205,13 +219,18 @@ server.tool(
 
 server.tool(
   "unreal_run_scenario",
-  "Enter PIE if needed, run a seeded JSON scenario, return report + images. Always re-run after edits.",
+  "Enter PIE if needed, run a seeded JSON scenario, return the report. Images are embedded only on failure unless includeImages is set. Check consoleErrors: log errors do not fail the run, and they come from the end of the editor log, so some can predate it. Always re-run after edits.",
   {
     scenario: z.string().describe("Scenario id (filename stem or id field)."),
     seed: z.number().int().optional(),
+    includeImages: includeImagesZ,
+    responseDetail: responseDetailZ,
   },
-  async ({ scenario, seed }) => {
+  async ({ scenario, seed, includeImages, responseDetail }) => {
     try {
+      const imgMode = resolveIncludeImages(includeImages as IncludeImagesMode | undefined);
+      const detail = resolveResponseDetail(responseDetail as ResponseDetail | undefined);
+
       const params: Record<string, unknown> = { scenario };
       if (seed !== undefined) params.seed = seed;
 
@@ -220,7 +239,7 @@ server.tool(
         ok: boolean;
         error?: string;
         imagePaths?: string[];
-        violations?: Violation[];
+        violations?: Array<{ severity?: string }>;
         reportPath?: string;
         finalMetrics?: Record<string, unknown> | null;
         beats?: unknown;
@@ -228,8 +247,19 @@ server.tool(
       }>("run_scenario", params, 200_000);
 
       result = await enrichWithPixelHeuristics(result);
-      const images = await imagesFromPaths(result.imagePaths ?? []);
-      return textResult(JSON.stringify(result, null, 2), images);
+
+      const images = await attachImages(result.imagePaths ?? [], imgMode, {
+        violations: result.violations ?? [],
+        ok: result.ok,
+        beats: result.beats,
+      });
+
+      const payload = {
+        ...compactScenarioPayload(result as Record<string, unknown>, detail),
+        imagesAttached: images.length,
+      };
+
+      return textResult(formatJson(payload, detail), images);
     } catch (err) {
       return errorResult(err);
     }
@@ -244,9 +274,12 @@ server.tool(
     candidate: z.string().describe("Absolute path to candidate PNG."),
     save: z.boolean().optional().describe("Copy candidate over baseline."),
     ssimThreshold: z.number().min(0).max(1).optional(),
+    includeImages: includeImagesZ,
   },
-  async ({ baseline, candidate, save, ssimThreshold }) => {
+  async ({ baseline, candidate, save, ssimThreshold, includeImages }) => {
     try {
+      const imgMode = resolveIncludeImages(includeImages as IncludeImagesMode | undefined);
+
       const resolved = await client.call<{
         baselinePath: string;
         candidatePath: string;
@@ -292,11 +325,20 @@ server.tool(
         cmp.passed = cmp.ssim >= ssimThreshold && cmp.phashDistance <= 10;
       }
 
-      const images = await imagesFromPaths(
-        [candidatePath, baselinePath, cmp.diffImagePath].filter(Boolean),
+      const imagePaths = compareImagePaths(
+        cmp.passed,
+        imgMode,
+        candidatePath,
+        baselinePath,
+        cmp.diffImagePath,
       );
+      const images = await imagesFromPaths(imagePaths);
+
       return textResult(
-        JSON.stringify({ baselinePath, candidatePath, ...cmp }, null, 2),
+        formatJson(
+          { baselinePath, candidatePath, ...cmp, imagesAttached: images.length },
+          "summary",
+        ),
         images,
       );
     } catch (err) {

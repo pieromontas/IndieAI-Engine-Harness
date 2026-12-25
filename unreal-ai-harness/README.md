@@ -8,7 +8,7 @@ Sibling to [`unity-ai-harness`](../unity-ai-harness/README.md) — same wire pro
 
 1. Unreal Editor open, **Tools → AI Harness Status** logs `Listening on port 8788`.
 2. In Cursor / Antigravity: *“Run the `smoke` scenario and fix what you see.”*
-3. Agent calls `unreal_run_scenario` → PNGs + JSON → edits code → `unreal_refresh` → re-runs same seed → `unreal_compare_baseline` before declaring done.
+3. Agent calls `unreal_run_scenario` → JSON, plus PNGs when something fails → edits code → `unreal_refresh` → re-runs same seed → `unreal_compare_baseline` before declaring done.
 
 ```text
 Cursor / Antigravity
@@ -81,14 +81,26 @@ npm run test:e2e
 | Tool | Purpose |
 | --- | --- |
 | `unreal_status` | Connected? PIE? Engine version? Level? |
-| `unreal_capture` | Screenshot + probes + heuristics |
-| `unreal_run_scenario` | JSON playbook → report + images |
+| `unreal_capture` | Screenshot + heuristics; image on failure, probes with `responseDetail: full` |
+| `unreal_run_scenario` | JSON playbook → report, images on failure |
 | `unreal_list_scenarios` | Discover scenarios |
 | `unreal_scene_dump` | Actors / probes, no pixels |
 | `unreal_log` | Saved/Logs tail |
 | `unreal_console` | Execute console / cheat / `ce` |
 | `unreal_refresh` | Reload Python (+ optional Live Coding) |
 | `unreal_compare_baseline` | SSIM + pHash vs baselines |
+
+### Token optimization (MCP v0.2)
+
+| Param / env | Default | Meaning |
+| --- | --- | --- |
+| `includeImages` / `HARNESS_INCLUDE_IMAGES` | `on-failure` | Embed PNGs only when violations, `ok: false`, or baseline fails |
+| `responseDetail` / `HARNESS_RESPONSE_DETAIL` | `summary` | Omit `actors`, `console` and beat timing. Console errors are still counted and quoted, and beats keep their violation codes |
+| `HARNESS_MAX_IMAGES` | `3` | Cap inline images. On failure, captures with violations come first |
+| `includeImages: final-only` | — | Embed only the last capture, pass or fail. `compare_baseline` treats it as `on-failure` |
+| `includeImages: always` / `never` | — | Always embed the most recent captures (up to `HARNESS_MAX_IMAGES`), or none |
+
+Full reports stay at `AIHarness/runs/<runId>/`. The MCP server checks the pixels afterwards, so black-screen and material findings (and the `ok: false` they cause) are only in the tool response. Prefer `unreal_scene_dump` before captures.
 
 ## JSON scenario format
 
@@ -143,7 +155,7 @@ You: Run smoke and tell me what you see.
 
 Agent:
   unreal_status           -> pie=false, port=8788
-  unreal_run_scenario     -> images + violations
+  unreal_run_scenario     -> violations (add includeImages: final-only to see a passing run)
   (edit code / scenario)
   unreal_refresh          -> reloaded modules
   unreal_run_scenario     -> same seed

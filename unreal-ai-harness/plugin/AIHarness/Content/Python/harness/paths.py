@@ -11,7 +11,8 @@ def project_root() -> str:
     try:
         import unreal  # type: ignore
 
-        return os.path.normpath(unreal.Paths.project_dir())
+        # project_dir() can be relative to the editor; the MCP server runs somewhere else.
+        return os.path.abspath(unreal.Paths.project_dir())
     except Exception:
         return os.path.abspath(os.getcwd())
 

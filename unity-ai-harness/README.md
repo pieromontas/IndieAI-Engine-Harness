@@ -6,7 +6,7 @@ Reusable **UPM package** + **MCP server** that gives Cursor and Antigravity eyes
 
 1. Unity Editor open, Play mode ready, **Window → IndieAI → AI Harness** shows `Connected — port 8787`.
 2. In Cursor / Antigravity you ask: *"The sword clips the shield on parry. Run the `parry` scenario and fix it."*
-3. The agent calls `unity_run_scenario` → gets PNGs + JSON (transforms, animator clips, heuristic violations) → edits C# → `unity_refresh` → re-runs the same seed → `unity_compare_baseline` / violation check before declaring done.
+3. The agent calls `unity_run_scenario` → gets a JSON report (heuristic violations, metrics, console errors), plus PNGs when something fails → edits C# → `unity_refresh` → re-runs the same seed → `unity_compare_baseline` / violation check before declaring done.
 
 ```text
 Cursor / Antigravity
@@ -113,14 +113,26 @@ npm run smoke
 | Tool | Purpose |
 | --- | --- |
 | `unity_status` | Connected? Playing? Compiling? Scene? |
-| `unity_capture` | Screenshot + probes + heuristics |
-| `unity_run_scenario` | Seeded playbook → report + images |
+| `unity_capture` | Screenshot + heuristics; image on failure, probes with `responseDetail: full` |
+| `unity_run_scenario` | Seeded playbook → report, images on failure |
 | `unity_list_scenarios` | Discover Scenario assets |
 | `unity_scene_dump` | Hierarchy / probes, no pixels |
 | `unity_console` | Log buffer |
 | `unity_input` | Queue scripted input |
 | `unity_refresh` | `AssetDatabase.Refresh` + compile wait |
 | `unity_compare_baseline` | SSIM + pHash vs `AIHarness/baselines/` |
+
+### Token optimization (MCP v0.2)
+
+| Param / env | Default | Meaning |
+| --- | --- | --- |
+| `includeImages` / `HARNESS_INCLUDE_IMAGES` | `on-failure` | Embed PNGs only when violations, `ok: false`, or baseline fails |
+| `responseDetail` / `HARNESS_RESPONSE_DETAIL` | `summary` | Omit `actors`, `console` and beat timing. Console errors are still counted and quoted, and beats keep their violation codes |
+| `HARNESS_MAX_IMAGES` | `3` | Cap inline images. On failure, captures with violations come first |
+| `includeImages: final-only` | — | Embed only the last capture, pass or fail. `compare_baseline` treats it as `on-failure` |
+| `includeImages: always` / `never` | — | Always embed the most recent captures (up to `HARNESS_MAX_IMAGES`), or none |
+
+Full reports stay at `AIHarness/runs/<runId>/`. Prefer `unity_scene_dump` before captures.
 
 ## Artifacts
 
@@ -151,7 +163,7 @@ You: Sword clips shield on parry. Fix it.
 Agent:
   unity_status            -> playing=false, connected=true
   unity_list_scenarios    -> [{ id: "parry", beats: 4 }]
-  unity_run_scenario      -> images + violations
+  unity_run_scenario      -> violations (add includeImages: final-only to see a passing run)
   (edit PlayerParry.cs socket offset)
   unity_refresh           -> compiled, no errors
   unity_run_scenario      -> same seed

@@ -1,6 +1,6 @@
 {
   "name": "unity-ai-harness-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP server bridging Cursor/Antigravity to the Unity AI Harness Editor bridge",
   "type": "module",
   "bin": {
