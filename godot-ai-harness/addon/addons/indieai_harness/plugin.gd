@@ -6,10 +6,12 @@ const AUTOLOAD_PATH := "res://addons/indieai_harness/harness_runtime.gd"
 const PathsScript = preload("res://addons/indieai_harness/paths.gd")
 const ConsoleScript = preload("res://addons/indieai_harness/console_buffer.gd")
 const BridgeScript = preload("res://addons/indieai_harness/bridge.gd")
+const GameLogScript = preload("res://addons/indieai_harness/game_log.gd")
 
 var _bridge: Node
 var _console: RefCounted
 var _log_hooked := false
+var _logger: RefCounted
 
 
 func _enter_tree() -> void:
@@ -25,6 +27,7 @@ func _boot() -> void:
 	if PathsScript:
 		port = int(PathsScript.DEFAULT_PORT)
 		PathsScript.ensure_dirs()
+		GameLogScript.clear()
 
 	_console = ConsoleScript.new()
 	_hook_logger()
@@ -55,7 +58,18 @@ func _has_tool_menu() -> bool:
 	return false
 
 
+## Script errors normally freeze the game in the debugger, which hangs every runtime
+## tool. During a harness launch, log them and keep running like an exported game.
+func _run_scene(_scene: String, args: PackedStringArray) -> PackedStringArray:
+	if OS.has_environment(PathsScript.SEED_ENV):
+		args.append("--ignore-error-breaks")
+	return args
+
+
 func _exit_tree() -> void:
+	if _logger != null:
+		OS.call("remove_logger", _logger)
+		_logger = null
 	remove_tool_menu_item("AI Harness Status")
 	if _bridge and is_instance_valid(_bridge):
 		_bridge.stop()
@@ -90,5 +104,13 @@ func _hook_logger() -> void:
 	if _log_hooked or _console == null:
 		return
 	_log_hooked = true
+	if OS.has_method("add_logger"):
+		_logger = load("res://addons/indieai_harness/log_capture.gd").new()
+		_logger.source = "editor"
+		_logger.capture_messages = false
+		_logger.sink = _console.push_entry
+		OS.call("add_logger", _logger)
+	else:
+		_console.push("Warning", "[AIHarness] Godot 4.5+ is needed to capture game and editor errors")
 	if _console.has_method("push"):
 		_console.push("Log", "[AIHarness] Console buffer ready")

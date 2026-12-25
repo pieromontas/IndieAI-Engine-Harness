@@ -90,6 +90,51 @@ async function main() {
     }
     console.log("✓ stop_play", stop);
 
+    const place = await client.call<{
+      ok?: boolean;
+      aabb?: { minY?: number };
+      snapped?: boolean;
+      violations?: unknown[];
+    }>("place_asset", {
+      path: "res://assets/kaykit/adventurers/FakeKnight.glb",
+      position: { x: 2, z: -1 },
+      snapToGround: true,
+    });
+    if (!place.ok) failures.push("place_asset not ok");
+    if (place.aabb?.minY === undefined) failures.push("place_asset missing aabb.minY");
+    console.log("✓ place_asset", place.aabb);
+
+    const mem = await client.call<{ world?: { floorY?: number }; version?: number }>("memory_get", {});
+    if (mem.world?.floorY === undefined && (mem as { data?: { floorY?: number } }).data?.floorY === undefined) {
+      // summary shape has world.floorY
+      if (typeof (mem as { world?: unknown }).world !== "object") {
+        failures.push("memory_get missing world");
+      }
+    }
+    console.log("✓ memory_get", mem.world ?? mem);
+
+    const memSet = await client.call<{ ok?: boolean }>("memory_set", {
+      patch: { world: { floorY: 0 } },
+    });
+    if (memSet.ok !== true && !(memSet as { path?: string }).path) {
+      failures.push("memory_set failed");
+    }
+    console.log("✓ memory_set");
+
+    const animDump = await client.call<{ ok?: boolean; clips?: string[] }>("anim_dump", {
+      node: "Player",
+    });
+    if (!animDump.ok || !animDump.clips?.length) failures.push("anim_dump missing clips");
+    console.log("✓ anim_dump", animDump.clips?.slice(0, 3));
+
+    const animPlay = await client.call<{ ok?: boolean; clip?: string }>("anim_play", {
+      node: "Player",
+      clip: "Walk",
+      seek: 0.1,
+    });
+    if (!animPlay.ok || animPlay.clip !== "Walk") failures.push("anim_play failed");
+    console.log("✓ anim_play", animPlay.clip);
+
     const candidate = run.imagePaths[0];
     const cmpPaths = await client.call<{
       baselinePath: string;
